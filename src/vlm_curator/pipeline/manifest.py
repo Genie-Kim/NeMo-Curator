@@ -17,7 +17,7 @@ def digest(value: object) -> str:
     return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
-def _jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
+def _base_jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
     conditioned = settings.conditioning == "reference"
     if not conditioned:
         sample = sample.model_copy(update={"hints": [], "caption_conditions": []})
@@ -57,13 +57,36 @@ def _check_split(db: sqlite3.Connection, key: str, split: str) -> None:
             raise ValueError(f"Same image or source in both '{existing}' and '{split}'")
 
 
-def _insert(db: sqlite3.Connection, job: Job) -> None:
+def _identity(job: Job) -> list:
     sample = job.sample
     is_qa = job.kind == "sft"
     identity = [job.kind, job.image_ids, sample.question if is_qa else None]
     if not is_qa and sample.caption_conditions:
         identity.append([item.model_dump() for item in sample.caption_conditions])
-    key = digest(identity)
+    if job.profile:
+        identity.append({"profile": job.profile.name})
+    return identity
+
+
+def _jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
+    for job in _base_jobs(sample, ids, settings):
+        profiles = settings.profiles
+        # Only a bare answer is exported here. Never duplicate it across prose styles.
+        if not profiles or (job.kind == "sft" and sample.answer_only):
+            yield job
+            continue
+        if settings.profile_mode == "sample":
+            # Select on task content, independent of row order, workers and resume.
+            bucket = int(digest([settings.profile_seed, _identity(job)]), 16)
+            profiles = [profiles[bucket % len(profiles)]]
+        for profile in profiles:
+            yield job.model_copy(update={"profile": profile})
+
+
+def _insert(db: sqlite3.Connection, job: Job) -> None:
+    sample = job.sample
+    is_qa = job.kind == "sft"
+    key = digest(_identity(job))
     label = digest(
         [
             sample.gold_answer,

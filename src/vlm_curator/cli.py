@@ -33,6 +33,7 @@ def parser() -> argparse.ArgumentParser:
         sub.add_argument("--config", default=Path("configs/local.toml"), type=Path)
         sub.add_argument("--limit", type=positive, help="first N nonblank rows")
         sub.add_argument("--prompt-dir", type=Path, help="override the selected prompt set")
+        sub.add_argument("--profile", help="use one named output profile from the config")
         if name == "run":
             sub.add_argument("--output", type=Path, required=True)
             sub.add_argument("--workers", type=positive, help="concurrent jobs (default 10)")
@@ -42,6 +43,9 @@ def parser() -> argparse.ArgumentParser:
     prompts = commands.add_parser("prompts", help="copy built-in templates into a new directory")
     prompts.add_argument("--conditioning", choices=["blind", "reference"], default="blind")
     prompts.add_argument("--blind-retry", action="store_true", help="include fresh retry prompts")
+    prompts.add_argument(
+        "--profiles", action="store_true", help="include language and length controls"
+    )
     prompts.add_argument("--output", required=True, type=Path)
     audit = commands.add_parser("leakage", help="blind external review of all candidate texts")
     audit.add_argument("run", type=Path)
@@ -62,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "prompts":
             templates = Prompts(
-                conditioning=args.conditioning, blind_retry=args.blind_retry
+                conditioning=args.conditioning, blind_retry=args.blind_retry, profiled=args.profiles
             ).templates
             args.output.mkdir(parents=True)
             for key, text in templates.items():
@@ -78,6 +82,11 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             config = Config.load(args.config)
+            if args.profile:
+                selected = [p for p in config.pipeline.profiles if p.name == args.profile]
+                if not selected:
+                    raise ValueError(f"Unknown profile: {args.profile}")
+                config.pipeline.profiles = selected
             if args.prompt_dir:
                 config.pipeline.prompt_dir = args.prompt_dir.resolve()
             if args.command == "validate":

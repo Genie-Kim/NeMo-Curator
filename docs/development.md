@@ -12,6 +12,7 @@
 | 프롬프트, 모델 응답 형식과 정답 비교 | [prompts/v1](../src/vlm_curator/prompts/v1), [recipe.py](../src/vlm_curator/recipe.py) |
 | 조건부 입력 분리, 노출 검사와 필수 사실 대조 | [prompts/reference](../src/vlm_curator/prompts/reference), [conditioning.py](../src/vlm_curator/conditioning.py), [검증 테스트](../tests/test_conditioned.py) |
 | 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py) |
+| 출력 언어·분량·기술 용어와 재시도 안내 | [profiles.py](../src/vlm_curator/profiles.py), [공통 프롬프트](../src/vlm_curator/prompts/profile.txt), [통합 테스트](../tests/test_profile_pipeline.py) |
 | 모델 전송 방식 | [backend.py](../src/vlm_curator/backend.py), [nvidia.py](../src/vlm_curator/nvidia.py) |
 | 동시성, 재개와 체크포인트 | [runner.py](../src/vlm_curator/pipeline/runner.py), [store.py](../src/vlm_curator/pipeline/store.py) |
 | 학습 형식과 통계 | [export.py](../src/vlm_curator/pipeline/export.py), [compare.py](../src/vlm_curator/compare.py) |
@@ -26,7 +27,7 @@
 
 ## 새 모델 연결
 
-`Backend.generate(Request) -> dict`를 구현하고 `runner.open_backend`에 등록한다. 정답을 담은 `Sample` 전체를 전달하지 않는다. `Request`에는 역할, 작업 이름, 렌더링된 프롬프트, 순서 있는 이미지, 응답 스키마만 있다. 요청 하나에서 별도 병렬 처리를 시작하면 동시성 상한이 깨질 수 있다. 로그에 원본 HTTP 본문과 인증 값을 기록하지 않는다.
+`Backend.generate(Request) -> dict`를 구현하고 `runner.open_backend`에 등록한다. 정답을 담은 `Sample` 전체를 전달하지 않는다. `Request`에는 역할, 작업 이름, 렌더링된 프롬프트, 순서 있는 이미지, 응답 스키마, 선택적인 `reasoning_effort`가 있다. 요청 하나에서 별도 병렬 처리를 시작하면 동시성 상한이 깨질 수 있다. 로그에 원본 HTTP 본문과 인증 값을 기록하지 않는다.
 
 `BackendError`는 개별 작업 실패로 저장된다. `EndpointError`는 서버 전체에 영향을 주므로 새 작업도 멈춘다. 모의 백엔드를 주입하는 [오프라인 예제](../examples/offline.py)를 참고한다.
 

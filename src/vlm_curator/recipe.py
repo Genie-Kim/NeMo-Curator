@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from decimal import Decimal, DecimalException
@@ -10,8 +11,9 @@ from string import Template
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .config import Conditioning
+from .config import Conditioning, PipelineSettings
 from .models import Sample
+from .profiles import Profile
 
 
 class _Response(BaseModel):
@@ -30,6 +32,13 @@ class Solution(_Response):
     evidence: list[Evidence]
     explanation: str
     answer: str
+
+    @property
+    def body(self) -> str:
+        """Exclude a duplicated final answer from the public explanation length."""
+        if self.explanation == self.answer:
+            return ""
+        return self.explanation.removesuffix("\n" + self.answer).rstrip()
 
 
 class Caption(_Response):
@@ -66,6 +75,7 @@ class ConditionReview(_Response):
 class Prompts:
     """Load and validate the whole prompt set before issuing any model requests."""
 
+    _default_language = {"solve": "질문과 같은 언어", "retry_solve": "문제와 같은 언어"}
     # Allow teacher-only data only in the prompts that explicitly need it.
     _fields = {
         "solve": ({"question"}, {"requires_both", "image_count", "attempt"}),
@@ -81,12 +91,22 @@ class Prompts:
         "judge_conditions": ({"candidate", "conditions"}, {"kind", "image_count"}),
     }
 
+    @classmethod
+    def from_settings(cls, settings: PipelineSettings) -> Prompts:
+        return cls(
+            settings.prompt_dir,
+            conditioning=settings.conditioning,
+            blind_retry=settings.blind_retry,
+            profiled=bool(settings.profiles),
+        )
+
     def __init__(
         self,
         directory: Path | None = None,
         *,
         conditioning: Conditioning = "blind",
         blind_retry: bool = False,
+        profiled: bool = False,
     ):
         reference = conditioning == "reference"
         fields = self._reference_fields if reference else self._fields
@@ -98,13 +118,28 @@ class Prompts:
                 "retry_solve": self._fields["solve"],
                 "retry_caption": ({"kind"}, {"image_count", "attempt"}),
             }
-        directory = directory or Path(__file__).with_name("prompts") / (
-            "reference" if reference else "v1"
-        )
+        root = Path(__file__).with_name("prompts")
+        directory = directory or root / ("reference" if reference else "v1")
+        if profiled:
+            fields = {
+                **fields,
+                "profile": ({"field", "language", "terms", "length", "term_map"}, {"feedback"}),
+            }
         self.templates: dict[str, str] = {}
         for operation, (required, optional) in fields.items():
             path = directory / f"{operation}.txt"
+            if operation == "profile" and not path.exists():
+                path = root / "profile.txt"
             text = path.read_text(encoding="utf-8").strip()
+            if operation in {"solve", "retry_solve", "caption", "retry_caption"}:
+                # Resolve legacy defaults before hashing so old checkpoints still match.
+                text = text.replace("${brief}", "" if profiled else "짧은 ")
+                if profiled:
+                    optional = optional | {"response_language"}
+                else:
+                    text = text.replace(
+                        "${response_language}", self._default_language.get(operation, "한국어")
+                    )
             template = Template(text)
             if not template.is_valid():
                 raise ValueError(f"{path}: invalid placeholder. Escape literal $ with $$.")
@@ -115,9 +150,34 @@ class Prompts:
                 raise ValueError(f"{path}: missing placeholders {sorted(missing)}")
             self.templates[operation] = text
 
-    def render(self, operation: str, **values: object) -> str:
+    def render(
+        self,
+        operation: str,
+        *,
+        profile: Profile | None = None,
+        feedback: str = "",
+        **values: object,
+    ) -> str:
         # One substitution pass keeps dollar signs and braces inside input data literal.
-        return Template(self.templates[operation]).substitute(values)
+        suffix = ""
+        values["response_language"] = self._default_language.get(operation, "한국어")
+        if profile and operation != "judge_conditions":
+            kind = str(values.get("kind", "sft"))
+            values["response_language"] = profile.language_name
+            suffix = (
+                "\n\n"
+                + Template(self.templates["profile"])
+                .substitute(
+                    field="explanation" if kind == "sft" else "text",
+                    language=profile.language_name,
+                    terms=json.dumps(profile.required_terms, ensure_ascii=False),
+                    term_map=json.dumps(profile.term_map, ensure_ascii=False),
+                    length=profile.length_instruction(kind),
+                    feedback=feedback,
+                )
+                .rstrip()
+            )
+        return Template(self.templates[operation]).substitute(values) + suffix
 
 
 _HIDDEN = re.compile(r"<\s*/?\s*\|?(?:think|thinking|analysis|reasoning)\b", re.IGNORECASE)

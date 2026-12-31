@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from vlm_curator.backend import BackendError, Request
+from vlm_curator.backend import BackendError, EndpointError, Request
 from vlm_curator.config import Endpoint
 from vlm_curator.nvidia import NvidiaBackend
 from vlm_curator.recipe import ConditionReview, Review, Solution, StandaloneReview
@@ -34,6 +34,17 @@ def test_designer_detects_missing_key_before_initializing_the_sdk(monkeypatch):
     monkeypatch.delenv("TEST_VLM_API_KEY", raising=False)
     with pytest.raises(BackendError, match="TEST_VLM_API_KEY"):
         NvidiaBackend(_endpoint("teacher"), _endpoint("judge"))
+
+
+def test_designer_does_not_silently_drop_effort(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DESIGNER_HOME", str(tmp_path))
+    dd = pytest.importorskip("data_designer.config")
+    from vlm_curator.nvidia import _recipe
+
+    monkeypatch.setattr(dd, "ChatCompletionInferenceParams", Mock(model_fields={}))
+    request = Request("teacher", "solve", "question", (), Solution, reasoning_effort="high")
+    with pytest.raises(EndpointError, match="reasoning_effort"):
+        _recipe(request, _endpoint("teacher"))
 
 
 @pytest.mark.parametrize("curator", [False, True], ids=["designer", "curator"])
@@ -91,21 +102,27 @@ def test_native_sdk_request(monkeypatch, tmp_path, curator):
     monkeypatch.setattr(httpx.AsyncClient, "send", respond)
     backend = NvidiaBackend(_endpoint("teacher"), _endpoint("judge"), curator=curator)
     urls = ("data:image/png;base64,eA==", "https://example.org/images?id=42")
-    for role, operation, images, schema, expected in [
-        ("teacher", "solve", urls, Solution, solution),
-        ("judge", "judge_caption", urls[:1], Review, review),
+    for role, operation, images, schema, expected, effort in [
+        ("teacher", "solve", urls, Solution, solution, "xhigh"),
+        ("judge", "judge_caption", urls[:1], Review, review, None),
         (
             "judge",
             "judge_solution",
             urls,
             StandaloneReview,
             review | {"standalone": True, "source_mention": ""},
+            "low",
         ),
-        ("judge", "judge_conditions", urls, ConditionReview, coverage),
+        ("judge", "judge_conditions", urls, ConditionReview, coverage, None),
     ]:
         prompt = "그대로 전달 {{ untrusted }}."
         request = Request(
-            role=role, operation=operation, prompt=prompt, images=images, schema=schema
+            role=role,
+            operation=operation,
+            prompt=prompt,
+            images=images,
+            schema=schema,
+            reasoning_effort=effort,
         )
         assert backend.generate(request) == expected
         assert len(posts) == 1
@@ -114,6 +131,10 @@ def test_native_sdk_request(monkeypatch, tmp_path, curator):
         assert post.headers["Authorization"] == "Bearer placeholder"
         payload = json.loads(post.content)
         assert payload["model"] == f"test-{role}"
+        if effort is None:
+            assert "reasoning_effort" not in payload
+        else:
+            assert payload["reasoning_effort"] == effort
         blocks = payload["messages"][-1]["content"]
         assert [block["image_url"]["url"] for block in blocks[:-1]] == list(images)
         assert prompt in blocks[-1]["text"]

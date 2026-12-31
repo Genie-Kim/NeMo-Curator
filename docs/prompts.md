@@ -8,6 +8,8 @@
 
 ## 1. 프롬프트 복사
 
+[출력 프로필](profiles.md)을 적용할 때는 복사 명령에 `--profiles`를 추가한다. 생성 템플릿의 `${response_language}`와 생성·검수 공통 `profile.txt`를 함께 편집할 수 있다. 공통 기준을 변경한 실험은 검수 기준도 달라질 수 있다.
+
 조건부 생성에서 `blind_retry = true`를 쓰면 `uv run vlm-curator prompts --conditioning reference --blind-retry --output prompts/retry-v1`으로 7개 파일을 복사한다. `retry_solve.txt`는 일반 풀이와 같은 공개 변수만 받고, `retry_caption.txt`는 `${kind}`, `${image_count}`, `${attempt}`를 받는다. 재시도 템플릿에서는 정답·힌트·주석과 이전 응답을 참조할 수 없다. [검수 전후 비교](natural.md)에서 재시도가 몇 건이나 추가로 채택됐는지 따로 확인한다.
 
 프로젝트 루트에서 [기본 프롬프트](../src/vlm_curator/prompts/v1/)를 새 폴더 두 곳에 복사한다.

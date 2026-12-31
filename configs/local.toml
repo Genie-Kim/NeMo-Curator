@@ -13,6 +13,20 @@ captions = ["short", "dense", "comparative"]
 # prompt_dir = "../prompts/v2"
 # image_root = "../data/images"
 
+# 언어·길이·추론 강도 설정은 docs/profiles.md 참고. 모델이 지원할 때만 effort를 추가한다.
+# profile_mode = "sample"
+# profile_seed = 42
+# [[pipeline.profiles]]
+# name = "ko-brief"
+# language = "ko"
+# sft_length = "short"
+# caption_length = "medium"
+# [[pipeline.profiles]]
+# name = "en-detailed"
+# language = "en"
+# sft_length = "long"
+# caption_length = "long"
+
 [teacher]
 base_url = "http://127.0.0.1:8000/v1"
 model = "teacher-vlm"

@@ -41,7 +41,7 @@ class CodexBackend:
                 "--model",
                 role.model,
                 "--effort",
-                role.effort,
+                request.reasoning_effort or role.effort,
                 "--ephemeral",
                 "--sandbox",
                 "read-only",

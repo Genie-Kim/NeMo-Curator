@@ -10,6 +10,7 @@ from ..backend import Backend, BackendError, EndpointError, Request
 from ..conditioning import caption_conditions, check_conditions, leaks_reference, solution_reference
 from ..config import PipelineSettings
 from ..models import Job
+from ..profiles import check_text
 from ..recipe import (
     Caption,
     ConditionReview,
@@ -37,15 +38,20 @@ class Generator:
             images = load_images(self.root, job)
         except (ValueError, OSError):
             return {"status": "failed", "attempts": [], "error": "Image changed or unreadable"}
-        retry = job.kind == "sft" or self.settings.conditioning == "reference"
+        retry = (
+            job.kind == "sft"
+            or self.settings.conditioning == "reference"
+            or job.profile is not None
+        )
         count = self.settings.candidates if retry else 1
         for attempt in range(1, count + 1):
             if self.stop.is_set():
                 return {"status": "pending", "attempts": attempts}
+            feedback = attempts[-1].get("feedback", "") if attempts else ""
             record = {"attempt": attempt}
             attempts.append(record)
             try:
-                reason = self._generate_and_review(job, images, attempt, record)
+                reason = self._generate_and_review(job, images, attempt, record, feedback)
             except EndpointError as exc:
                 self.stop.set()
                 return {"status": "failed", "attempts": attempts, "error": str(exc), "fatal": True}
@@ -61,9 +67,11 @@ class Generator:
         return {"status": "rejected", "attempts": attempts}
 
     def _generate_and_review(
-        self, job: Job, images: tuple[str, ...], attempt: int, record: dict
+        self, job: Job, images: tuple[str, ...], attempt: int, record: dict, feedback: str
     ) -> str | None:
         sample = job.sample
+        profile = job.profile
+        effort = profile.effort(job.kind) if profile else None
         conditioned = self.settings.conditioning == "reference"
         # A fresh retry must not see the previous candidate, its review, or annotations.
         retry = self.settings.blind_retry and attempt > 1
@@ -78,9 +86,14 @@ class Generator:
             )
             private = {"reference": solution_reference(sample)} if conditioned and not retry else {}
             prompt = self.prompts.render(
-                "retry_solve" if retry else "solve", attempt=attempt, **context, **private
+                "retry_solve" if retry else "solve",
+                profile=profile,
+                feedback=feedback,
+                attempt=attempt,
+                **context,
+                **private,
             )
-            request = Request("teacher", "solve", prompt, images, Solution)
+            request = Request("teacher", "solve", prompt, images, Solution, reasoning_effort=effort)
             candidate = Solution.model_validate(self.backend.generate(request))
             reason = check_solution(candidate, sample, tolerance=self.settings.tolerance)
             judge_op = "judge_solution"
@@ -90,9 +103,16 @@ class Generator:
                 {"conditions": caption_conditions(sample)} if conditioned and not retry else {}
             )
             prompt = self.prompts.render(
-                "retry_caption" if retry else "caption", attempt=attempt, **context, **private
+                "retry_caption" if retry else "caption",
+                profile=profile,
+                feedback=feedback,
+                attempt=attempt,
+                **context,
+                **private,
             )
-            request = Request("teacher", "caption", prompt, images, Caption)
+            request = Request(
+                "teacher", "caption", prompt, images, Caption, reasoning_effort=effort
+            )
             candidate = Caption.model_validate(self.backend.generate(request))
             reason = check_caption(candidate)
             judge_op = "judge_caption"
@@ -108,9 +128,18 @@ class Generator:
             return "not_standalone"
         if conditioned and leaks_reference(candidate):
             return "reference_leak"
+        if profile:
+            body = candidate.body if isinstance(candidate, Solution) else candidate.text
+            record["chars"] = len(body)
+            if reason := check_text(body, profile, job.kind):
+                if not self.settings.blind_retry and attempt < self.settings.candidates:
+                    record["feedback"] = profile.retry_note(body, job.kind)
+                return reason
         if self.stop.is_set():
             return "interrupted"
-        prompt = self.prompts.render(judge_op, candidate=candidate.model_dump_json(), **context)
+        prompt = self.prompts.render(
+            judge_op, profile=profile, candidate=candidate.model_dump_json(), **context
+        )
         schema = StandaloneReview if conditioned else Review
         request = Request("judge", judge_op, prompt, images, schema)
         review = schema.model_validate(self.backend.generate(request))

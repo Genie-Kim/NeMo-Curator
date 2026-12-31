@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..config import Config
 from ..models import Job
+from ..profiles import BANDS
 from ..recipe import Prompts
 from .manifest import digest, prepare
 
@@ -63,9 +64,16 @@ def initialize(
         settings["pipeline"].pop("conditioning")
     if not config.pipeline.blind_retry:
         settings["pipeline"].pop("blind_retry")
+    if not config.pipeline.profiles:
+        for key in ("profiles", "profile_mode", "profile_seed"):
+            settings["pipeline"].pop(key)
     # Reference v2 requires an explicit source-disclosure check from the reviewer.
     version = 2 if config.pipeline.conditioning == "reference" else 1
+    if config.pipeline.profiles:
+        version = 3  # Language, public SFT instructions and length/term checks.
     recipe = {"format": version, "config": settings, "templates": prompts.templates}
+    if config.pipeline.profiles:
+        recipe["length_bands"] = BANDS
     if not resume:
         db.executescript(SCHEMA)
     with db:

@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .profiles import Profile
+
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Kind = Literal["sft", "short", "dense", "comparative"]
 
@@ -61,3 +63,4 @@ class Job(BaseModel):
     kind: Kind
     sample: Sample
     image_ids: list[str]
+    profile: Profile | None = None

@@ -7,6 +7,8 @@
 | [`reference` 조건부 생성](docs/conditioned.md) | 정답과 선택 힌트로 풀이를 만들거나, 필수 사실과 경계 상자를 반영해 캡션을 만든다. 검수기는 원본과 후보를 대조하고 캡션의 필수 요소를 따로 확인한다. |
 | `blind` 기본값 | 이미지와 질문으로 풀이를 생성하고 정답은 프로그램에서 대조한다. 캡션은 이미지만 사용한다. |
 
+**[언어·분량·추론 강도 설정](docs/profiles.md)**에서 한 입력으로 한국어와 영어의 짧은 버전과 긴 버전을 만들거나, 전체 데이터셋에 프로필을 섞어 배정할 수 있다. [GPU 표](examples/profiles/accelerator.png)와 [Luna 설정](configs/profiles-luna.toml)으로 영어 기술 용어를 유지하며 생성한 [풀이 4건](examples/profiles/sft.jsonl)과 [캡션 4건](examples/profiles/pretrain.jsonl)을 비교해 볼 수 있다.
+
 [Luna 기하 풀이](examples/conditioned/sft.jsonl) · [필수 요소를 반영한 캡션](examples/conditioned/pretrain.jsonl) · [힌트 없는 두 이미지 풀이](examples/luna/conditioned-sft.jsonl) · [실행 설정](configs/conditioned-luna.toml)
 
 [자연 발생 누출 실험](docs/natural.md)에서 Luna가 직접 쓴 첫 후보 40건과 재생성본 6건, 검수 통계, 바로 읽을 수 있는 [풀이](examples/natural/training/sft.jsonl)와 [캡션](examples/natural/training/pretrain.jsonl)을 확인할 수 있다.

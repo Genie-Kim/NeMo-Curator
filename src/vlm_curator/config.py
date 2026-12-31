@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .profiles import Effort, Profile
+
 Conditioning = Literal["blind", "reference"]
 
 
@@ -43,7 +45,7 @@ class Endpoint(Settings):
 
 class CodexEndpoint(Settings):
     model: str = Field(min_length=1)
-    effort: Literal["low", "medium", "high", "xhigh"] = "medium"
+    effort: Effort = "medium"
     timeout: float = Field(default=180, gt=0)
 
 
@@ -51,6 +53,9 @@ class PipelineSettings(Settings):
     backend: Literal["openai", "designer", "curator", "codex"] = "openai"
     conditioning: Conditioning = "blind"
     blind_retry: bool = False
+    profiles: list[Profile] = Field(default_factory=list)
+    profile_mode: Literal["all", "sample"] = "all"
+    profile_seed: int = 0
     workers: int = Field(default=10, ge=1)
     failure_limit: int = Field(default=20, ge=1)
     candidates: int = Field(default=3, ge=1)
@@ -64,6 +69,10 @@ class PipelineSettings(Settings):
 
     @model_validator(mode="after")
     def select_tasks(self):
+        if len({p.name for p in self.profiles}) != len(self.profiles):
+            raise ValueError("Duplicate profile name")
+        if not self.profiles and (self.profile_mode == "sample" or self.profile_seed):
+            raise ValueError("Profile selection requires at least one profile")
         if self.blind_retry and (self.conditioning != "reference" or self.candidates < 2):
             raise ValueError("blind_retry requires reference conditioning and candidates >= 2")
         if not self.sft and not self.captions:

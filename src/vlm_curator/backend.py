@@ -14,6 +14,7 @@ import httpx
 from pydantic import BaseModel
 
 from .config import Endpoint
+from .profiles import Effort
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class Request:
     prompt: str
     images: tuple[str, ...]
     schema: type[BaseModel]
+    reasoning_effort: Effort | None = None
 
 
 class BackendError(RuntimeError):
@@ -55,6 +57,8 @@ def _payload(request: Request, endpoint: Endpoint) -> dict:
         "temperature": endpoint.temperature,
         "max_tokens": endpoint.max_tokens,
     }
+    if request.reasoning_effort is not None:
+        payload["reasoning_effort"] = request.reasoning_effort
     prompt = request.prompt + "\n\nReturn only one JSON object."
     if endpoint.response_format == "json_schema":
         payload["response_format"] = {

@@ -9,6 +9,18 @@ from tempfile import NamedTemporaryFile
 from .pipeline.store import encode
 
 
+def _review_profiles(run: dict) -> list[dict]:
+    # Generation budgets never change the instructions received by the judge.
+    return [
+        {
+            key: value
+            for key, value in profile.items()
+            if key not in {"reasoning_effort", "caption_effort"}
+        }
+        for profile in run["config"]["pipeline"].get("profiles", [])
+    ]
+
+
 @contextmanager
 def _changes_file(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +41,9 @@ def compare(baseline: Path, variant: Path, changes: Path | None = None) -> dict:
     modes = {run["config"]["pipeline"].get("conditioning", "blind") for run in (a, b)}
     altered = sorted(k for k in keys if a["templates"].get(k) != b["templates"].get(k))
     judge_changed = (
-        any(k.startswith("judge_") for k in altered) or a["config"]["judge"] != b["config"]["judge"]
+        any(k.startswith("judge_") or k == "profile" for k in altered)
+        or a["config"]["judge"] != b["config"]["judge"]
+        or _review_profiles(a) != _review_profiles(b)
     )
     groups = defaultdict(Counter)
     with ExitStack() as stack:
@@ -46,6 +60,7 @@ def compare(baseline: Path, variant: Path, changes: Path | None = None) -> dict:
             same_caption = (
                 len(modes) == 2
                 and old["kind"] == new["kind"] != "sft"
+                and (old.get("profile") or {}).get("name") == (new.get("profile") or {}).get("name")
                 and old["sample"]["sample_id"] == new["sample"]["sample_id"]
                 and old["image_ids"] == new["image_ids"]
             )

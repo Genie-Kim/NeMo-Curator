@@ -1,0 +1,55 @@
+# For examples/profiles/samples.jsonl. Remove domain-specific required_terms on other datasets.
+[pipeline]
+backend = "codex"
+conditioning = "reference"
+workers = 3
+candidates = 3
+failure_limit = 3
+captions = ["dense"]
+profile_mode = "all"
+profile_seed = 42
+
+[[pipeline.profiles]]
+name = "ko-short"
+language = "ko"
+reasoning_effort = "medium"
+sft_length = { min_chars = 50, max_chars = 155 }
+caption_length = "short"
+required_terms = ["GPU", "Throughput"]
+term_map = { "메모리" = "Memory", "전력" = "Power", "처리량" = "Throughput", "배치 크기" = "Batch size", "첫 토큰" = "First token" }
+
+[[pipeline.profiles]]
+name = "ko-long"
+language = "ko"
+caption_effort = "high"
+reasoning_effort = "high"
+sft_length = "long"
+caption_length = { min_chars = 181, max_chars = 420 }
+required_terms = ["GPU", "Throughput"]
+term_map = { "메모리" = "Memory", "전력" = "Power", "처리량" = "Throughput", "배치 크기" = "Batch size", "첫 토큰" = "First token" }
+
+[[pipeline.profiles]]
+name = "en-short"
+language = "en"
+reasoning_effort = "medium"
+sft_length = { min_chars = 85, max_chars = 205 }
+caption_length = "short"
+required_terms = ["GPU", "Throughput"]
+
+[[pipeline.profiles]]
+name = "en-long"
+language = "en"
+reasoning_effort = "high"
+sft_length = "long"
+caption_length = "long"
+required_terms = ["GPU", "Throughput"]
+
+[teacher]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180
+
+[judge]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180

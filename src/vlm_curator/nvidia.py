@@ -8,7 +8,7 @@ import sys
 from threading import Lock
 from typing import TYPE_CHECKING
 
-from .backend import BackendError, Request
+from .backend import BackendError, EndpointError, Request
 from .config import Endpoint
 
 if TYPE_CHECKING:
@@ -18,6 +18,13 @@ if TYPE_CHECKING:
 
 def _recipe(request: Request, endpoint: Endpoint) -> dd.DataDesignerConfigBuilder:
     import data_designer.config as dd
+
+    # Data Designer merges extra_body into the provider's top-level request.
+    options = {}
+    if request.reasoning_effort is not None:
+        if "extra_body" not in getattr(dd.ChatCompletionInferenceParams, "model_fields", {}):
+            raise EndpointError("This Data Designer version cannot forward reasoning_effort.")
+        options["extra_body"] = {"reasoning_effort": request.reasoning_effort}
 
     config = dd.ModelConfig(
         alias=request.role,
@@ -29,6 +36,7 @@ def _recipe(request: Request, endpoint: Endpoint) -> dd.DataDesignerConfigBuilde
             max_tokens=endpoint.max_tokens,
             timeout=math.ceil(endpoint.timeout),
             max_parallel_requests=1,
+            **options,
         ),
     )
     builder = dd.DataDesignerConfigBuilder(model_configs=[config])

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 
 import httpx
 import pytest
@@ -98,6 +99,26 @@ def test_missing_key_rejected_before_post(client, monkeypatch):
     monkeypatch.delenv("TEST_MISSING_KEY", raising=False)
     with pytest.raises(BackendError, match="TEST_MISSING_KEY"):
         make(lambda _: pytest.fail("unexpected request"), api_key_env="TEST_MISSING_KEY")
+
+
+@pytest.mark.parametrize("role", ["teacher", "judge"])
+def test_reasoning_effort_is_local_to_each_request(client, role):
+    make, _ = client
+    payloads = []
+
+    def respond(post):
+        payloads.append(json.loads(post.content))
+        return completion()
+
+    backend = make(respond)
+    request = replace(
+        SOLVE, role=role, operation="solve" if role == "teacher" else "judge_solution"
+    )
+    for effort in ("low", "medium", "high", "xhigh"):
+        backend.generate(replace(request, reasoning_effort=effort))
+        assert payloads[-1]["reasoning_effort"] == effort
+    backend.generate(request)
+    assert "reasoning_effort" not in payloads[-1]
 
 
 def test_retries_transient_failures_and_honors_retry_after(client):

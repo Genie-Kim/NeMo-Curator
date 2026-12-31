@@ -1,0 +1,109 @@
+{
+  "input_sha256": "6927b7b5cf221f5e9f1e11ce3cc1ab54debadf1913a94c4255acc6a7412ab5d1",
+  "prompt_sha256": "8507e72c7f4a861db29368f73ab769d0b5a50782e0dbaffe30314e7996a946a8",
+  "runs": {
+    "profiles-luna-v3": {
+      "recipe_sha256": "4047690a439cd87b5efd316a95ecaaec1522f43cbfbd3f4a7c5e98dfaf34f670",
+      "counts": {
+        "rejected": 2,
+        "accepted": 6
+      },
+      "rejection_reasons": {
+        "missing_required_term": 4,
+        "term_mismatch": 3
+      },
+      "accepted": [
+        {
+          "profile": "ko-long",
+          "kind": "sft",
+          "chars": 264,
+          "job_key": "5c3c7c02726bdadbfa3b2f11d541a7359ad72c55451d81a9b42730b0fa585566"
+        },
+        {
+          "profile": "en-short",
+          "kind": "sft",
+          "chars": 166,
+          "job_key": "74777dbda9995ca3b1c384311c503a4890c006ec13247d1796586083e51e8574"
+        },
+        {
+          "profile": "en-long",
+          "kind": "sft",
+          "chars": 506,
+          "job_key": "bb02d0cf796062cdaa4961f3dd5244bce2c0480d992abf930c3455361b2ddd21"
+        },
+        {
+          "profile": "ko-short",
+          "kind": "dense",
+          "chars": 81,
+          "job_key": "e210abb42567993c7abf6f7946445f1ee398eec2f70ab4d0472de047d1ae2df5"
+        },
+        {
+          "profile": "en-short",
+          "kind": "dense",
+          "chars": 146,
+          "job_key": "6a4320688d7f401918475e793cebe9a5f983e43e19c29c3dc0a1fa15c9b8328c"
+        },
+        {
+          "profile": "en-long",
+          "kind": "dense",
+          "chars": 606,
+          "job_key": "b00b55fb61215306debf59648593252ab6c4a1c922d93246678f73cf5f1bcd26"
+        }
+      ]
+    },
+    "profiles-recheck": {
+      "recipe_sha256": "30b29b9a868866232ff0a2d9527885517ff3a6080e3a9035f4e708af3de7fe58",
+      "counts": {
+        "rejected": 1
+      },
+      "rejection_reasons": {
+        "length_mismatch": 2,
+        "not_standalone": 1
+      },
+      "accepted": []
+    },
+    "profiles-caption-recheck": {
+      "recipe_sha256": "2511c221354fdec7c8783568c5c341dc018ff723de3ca64b55ef7d9ce2c0488f",
+      "counts": {
+        "rejected": 1
+      },
+      "rejection_reasons": {
+        "term_mismatch": 1,
+        "length_mismatch": 2
+      },
+      "accepted": []
+    },
+    "profiles-sft-final": {
+      "recipe_sha256": "6844dfb72ba038ce79a6ff0c64a61657357decce32316d473eb14abcc992c1cb",
+      "counts": {
+        "accepted": 1
+      },
+      "rejection_reasons": {},
+      "accepted": [
+        {
+          "profile": "ko-short",
+          "kind": "sft",
+          "chars": 113,
+          "job_key": "a30711fc8afdc9c952bbdd5367f3e7c6b159791e43110dce6ff5ad8f640b4ee8"
+        }
+      ]
+    },
+    "profiles-caption-final": {
+      "recipe_sha256": "c530f8d9361e95c3176cb3deba4d4148d45f4ce1000d54c7ed3ff33a758f5f64",
+      "counts": {
+        "accepted": 1
+      },
+      "rejection_reasons": {
+        "term_mismatch": 1
+      },
+      "accepted": [
+        {
+          "profile": "ko-long",
+          "kind": "dense",
+          "chars": 408,
+          "job_key": "e5e96d1ac594c9c809798de40f36f62b9377e48a60a79e32c80db82a483f5e7b"
+        }
+      ]
+    }
+  }
+}

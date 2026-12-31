@@ -80,11 +80,7 @@ def _schedule(
 
 
 def validate(config: Config, source: Path, *, limit: int | None = None) -> dict:
-    prompts = Prompts(
-        config.pipeline.prompt_dir,
-        conditioning=config.pipeline.conditioning,
-        blind_retry=config.pipeline.blind_retry,
-    )
+    prompts = Prompts.from_settings(config.pipeline)
     root = config.pipeline.image_root or source.resolve().parent
     # SQLite's empty filename creates a temporary, automatically removed on-disk database.
     with closing(sqlite3.connect("")) as db:
@@ -103,11 +99,7 @@ def run(
     progress: Callable[[int, int], None] | None = None,
 ) -> dict:
     """Execute a manifest. Caller owns a supplied backend; otherwise connections are managed here."""
-    prompts = Prompts(
-        config.pipeline.prompt_dir,
-        conditioning=config.pipeline.conditioning,
-        blind_retry=config.pipeline.blind_retry,
-    )
+    prompts = Prompts.from_settings(config.pipeline)
     root = config.pipeline.image_root or source.resolve().parent
     with checkpoint(output, source, root, config, prompts, limit, resume) as (db, meta):
         runtime = {
