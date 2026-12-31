@@ -1,0 +1,18 @@
+[pipeline]
+backend = "codex"
+conditioning = "reference"
+blind_retry = true
+candidates = 2
+workers = 6
+failure_limit = 3
+captions = ["dense", "comparative"]
+
+[teacher]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180
+
+[judge]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180

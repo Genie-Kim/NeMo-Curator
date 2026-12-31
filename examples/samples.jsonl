@@ -1,0 +1,2 @@
+{"sample_id":"pair-01","images":["images/a.png","images/b.png"],"question":"두 번째 그림의 파란 원은 첫 번째 그림보다 몇 개 더 많은가? 그림별 개수를 근거로 설명하라.","gold_answer":"2개","requires_both":true,"source_id":"dots"}
+{"sample_id":"single-01","images":["images/a.png"],"question":"그림에서 파란 원은 몇 개인가? 단위와 함께 답만 적어라.","answer":"3개","answer_only":true,"source_id":"dots"}

@@ -1,0 +1,2 @@
+{"sample_id": "sales-pair", "source_id": "stationery", "images": ["march.png", "april.png"], "question": "Notebook의 4월 순판매량은 3월보다 몇 개 늘었는가? 근거와 계산을 간단히 설명하고 마지막 줄에 단위 없이 숫자만 적어라.", "gold_answer": "29", "requires_both": true, "compare": true}
+{"sample_id": "sales-single", "source_id": "stationery", "images": ["april.png"], "question": "4월 Pen과 Folder의 순판매량을 합하면 몇 개인가? 근거와 계산을 간단히 설명하고 마지막 줄에 단위 없이 숫자만 적어라.", "gold_answer": "280"}

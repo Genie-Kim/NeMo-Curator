@@ -1,0 +1,19 @@
+# 예시의 풀이와 필수 요소를 포함한 상세 캡션을 한 번씩 생성한다.
+[pipeline]
+backend = "codex"
+conditioning = "reference"
+workers = 2
+candidates = 1
+failure_limit = 2
+sft = true
+captions = ["dense", "comparative"]
+
+[teacher]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180
+
+[judge]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180

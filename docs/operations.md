@@ -1,0 +1,77 @@
+# 실행과 복구
+
+[위키 홈](README.md) · [입출력 규격](data.md) · [프롬프트 실험](prompts.md) · [NVIDIA 연동](nvidia.md)
+
+## 실행 전 확인
+
+프로젝트 루트에서 `uv sync --frozen`을 실행한다. [기본 설정](../configs/local.toml)을 `configs/private.toml`로 복사하고 서버 설정을 변경한다. 기본 예시는 첫 서버가 `http://127.0.0.1:8000/v1`, 둘째 서버가 `http://127.0.0.1:8001/v1`인 로컬 환경을 가정한다. 각 주소와 모델명은 자유롭게 지정할 수 있다.
+
+| 설정 | 의미 |
+|---|---|
+| `pipeline.backend` | `openai`는 OpenAI 호환 HTTP 요청, `designer`와 `curator`는 [NVIDIA SDK](nvidia.md), `codex`는 [로그인된 Codex CLI](codex-luna.md) |
+| `pipeline.conditioning` | 기본 `blind`. 정답·힌트와 캡션 필수 요소를 사용하려면 [`reference`](conditioned.md) |
+| `pipeline.workers` | 동시 작업 상한. 기본 10, CLI의 `--workers`가 우선 |
+| `pipeline.candidates` | 문제당 최대 풀이 후보 수. 기본 3. `reference`에서는 캡션에도 적용. 처음 통과한 후보에서 중단 |
+| `pipeline.blind_retry` | 기본 `false`. `reference`와 `candidates >= 2`를 설정하고 켜면 두 번째 후보부터 원본으로만 다시 생성한다. [실험과 검수 방법](natural.md) |
+| `pipeline.failure_limit` | 기본 20. 연속으로 처리 오류가 난 작업 수가 이 값에 도달하면 새 작업을 시작하지 않음 |
+| `pipeline.tolerance` | 숫자 정답의 절대 오차 한도. 기본 0. 단위는 일치해야 함 |
+| `pipeline.sft` | `false`로 설정하면 캡션만 생성 |
+| `pipeline.captions` | `short`, `dense`, `comparative` 중 필요한 종류 선택. `[]`이면 SFT만 생성 |
+| `pipeline.prompt_dir`, `pipeline.image_root` | TOML 파일을 기준으로 해석. 미지정 시 내장 프롬프트와 입력 JSONL의 부모 폴더 사용 |
+
+`[teacher]`와 `[judge]`는 각각 독립된 모델 설정을 사용한다. `base_url`에 `/chat/completions`는 붙이지 않는다. 기본 설정에서 `temperature`는 생성 0.6, 검수 0이다. `max_tokens`는 응답 토큰 한도, `timeout`은 초 단위 제한이다. `retries = 2`이면 직접 HTTP 모드에서 최초 시도 외에 최대 두 번 재시도한다. 모델 API 키는 환경 변수에 두고, TOML에는 `api_key_env = "TEACHER_API_KEY"`처럼 이름만 쓴다.
+
+직접 HTTP 모드의 `response_format`은 서버에 맞춘다.
+
+| 모드 | 요청 |
+|---|---|
+| `json_schema` | 서버에 JSON Schema로 출력을 제약하도록 요청. 기본값 |
+| `json_object` | 서버의 JSON 객체 모드와 프롬프트의 스키마 지시를 함께 사용 |
+| `prompt` | 프롬프트에 스키마를 추가. 서버의 `response_format` 매개변수는 생략 |
+
+세 모드 모두 응답을 같은 Pydantic 스키마로 검사한다. 외부 서버를 지정하면 질문과 원본 이미지 또는 이미지 주소가 전송된다. 검수 서버에는 후보도 전달한다. `reference`에서는 생성 서버에 풀이용 정답·힌트 또는 캡션용 조건을 전송하고, 검수 서버에 캡션 조건을 별도 요청으로 전송한다. 실제 데이터에 허용된 서버를 사용한다.
+
+## 작은 표본에서 전체 실행까지
+
+여기서는 [입력 규격](data.md)에 맞춘 `data/train.jsonl`을 준비했다고 가정한다. `validate`는 모델을 호출하지 않는다. 미리 전체 입력과 작업 개수를 확인한 뒤, `run`에서 먼저 작은 부분을 처리한다.
+
+```sh
+uv run vlm-curator validate --config configs/private.toml --input data/train.jsonl
+
+uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
+  --limit 30 --workers 2 --output runs/check-01
+
+uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
+  --workers 10 --output runs/train-01
+```
+
+`--limit`은 입력 행 수를 제한한다. 이미지 두 장에 SFT와 캡션을 모두 적용하면 한 행에서 풀이 1개, 개별 캡션 4개, 비교 캡션 1개가 나올 수 있다. 같은 이미지의 개별 캡션은 중복 제거한다.
+
+작업 하나는 SFT 한 문제 또는 캡션 한 건이다. 작업자는 각 후보를 생성하고 검수할 때 한 번에 하나의 모델 요청을 보낸다. **10은 생성과 검수를 합친 동시 작업 수**다. 모델을 10개 복제하거나 요청을 무조건 10건씩 묶어서 보내는 설정은 아니다. 전체 입력을 디스크에 미리 확인하고 작업자가 비면 대기 중인 작업을 하나씩 채운다. 결과는 처리 완료 순서와 무관하게 원래 작업 순서대로 기록한다.
+
+통신 재시도를 제외하면 풀이 한 문제는 최대 `2 × candidates`번 호출한다. `blind` 캡션은 최대 2회, `reference` 캡션은 조건별 근거 확인을 포함해 최대 `3 × candidates`회다. 요청 수와 토큰 수를 별도로 고려해 동시성을 조절한다.
+
+## 중단과 재개
+
+```sh
+uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
+  --workers 5 --output runs/train-01 --resume
+```
+
+- 작업이 끝날 때마다 `state.sqlite3`에 커밋한다. 첫 Ctrl+C에서는 추가 작업을 멈추고 이미 시작한 요청이 끝나기를 기다린다. 긴 타임아웃이나 재시도가 있으면 종료에 시간이 걸릴 수 있다.
+- `--resume`은 `pending`과 `failed`만 **작업 시작부터** 재처리한다. 검수 중 실패한 후보도 다시 생성될 수 있다. `accepted`와 `rejected`는 다시 호출하지 않는다. JSONL은 체크포인트에서 다시 만들므로 결과가 누적 중복되지 않는다.
+- 입력 순서·원본 이미지·제한 범위·프롬프트·모델·생성 조건이 바뀌면 다른 폴더를 사용한다. 같은 실행에서는 작업자 수, 연속 실패 한도, 타임아웃, 재시도 수, 키 환경 변수 이름을 조정할 수 있다.
+- 출력 폴더마다 동시에 한 프로세스만 쓴다. 실행 중에는 SQLite가 최신 상태다. JSONL과 통계는 종료 또는 정상적인 중단 처리 중에 내보낸다. 준비 단계에서 강제 종료돼 체크포인트가 없으면 새 폴더로 시작한다.
+
+## 문제 해결
+
+| 증상 | 확인할 내용 |
+|---|---|
+| HTTP 401·403·404 | 직접 HTTP 모드는 추가 작업을 멈춘다. 키와 접근 권한, API 주소, 모델명을 확인한다. 주소나 모델명을 수정했다면 새 폴더로 시작한다. |
+| HTTP 400 또는 invalid structured response | 서버가 두 장과 출력 형식을 지원하는지 확인한다. `json_object` 또는 `prompt` 모드와 토큰 한도를 작은 표본으로 시험한다. |
+| 429, 타임아웃 | 직접 모드에서 지연 후 재시도한다. 반복되면 `--workers`를 낮추고 `--resume`을 사용한다. |
+| 정답이 맞는데 탈락 | `audit.jsonl`에서 `missing_evidence`, `answer_mismatch`, `judge_rejected`를 구별한다. 단위, 별칭과 검수 사유를 확인한다. |
+| 실행이 성공했는데 결과가 비어 있음 | `summary.json`의 `rejected` 및 작업 종류를 확인한다. 품질 탈락은 통신 오류가 아니다. |
+| 서버를 바꿔서 비교하고 싶음 | 새 출력 폴더로 실행하고 [compare](prompts.md)로 비교한다. |
+
+`run` 종료 코드는 정상 0, 완료됐으나 실패 작업이 남으면 1, 입력·설정 오류나 연속 실패로 중단하면 2, 사용자 중단은 130이다.

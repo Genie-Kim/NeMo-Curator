@@ -1,0 +1,45 @@
+{
+  "input_sha256": "a91e06c6cd1b8ea97ff90b550aa06c36123244d71a0e36a06c6cb4254543b838",
+  "recipe_sha256": "f20a594b6d08e1d894aa9688ee449d3dc60c874abae4e170d256add679f9ba8d",
+  "prompt_sha256": "395f9af4e1e675019b77c900aa50af6c5fe5c2aed35033c6624bfc654bd4291e",
+  "rows": 16,
+  "duplicates": 0,
+  "counts": {
+    "accepted": 37,
+    "rejected": 3
+  },
+  "by_kind": {
+    "comparative": {
+      "rejected": 1,
+      "total": 4,
+      "attempts": 7,
+      "reviews": 7,
+      "visual_failures": 1,
+      "condition_reviews": 5,
+      "accepted": 3
+    },
+    "dense": {
+      "accepted": 20,
+      "total": 20,
+      "attempts": 21,
+      "reviews": 21,
+      "visual_failures": 1,
+      "condition_reviews": 20
+    },
+    "sft": {
+      "accepted": 14,
+      "total": 16,
+      "attempts": 18,
+      "reviews": 15,
+      "visual_failures": 0,
+      "rejected": 2
+    }
+  },
+  "rejection_reasons": {
+    "judge_rejected": 3,
+    "condition_missing": 1,
+    "not_standalone": 1,
+    "answer_mismatch": 3,
+    "invalid_condition_quote": 1
+  }
+}

@@ -1,0 +1,2 @@
+{"sample_id": "wrong-altitude", "images": ["triangle.png"], "question": "그림에서 선분 BD의 길이는 얼마인가? 풀이를 간단히 설명하고 마지막 줄에는 숫자만 적어라.", "gold_answer": "13", "hints": ["직각삼각형 ABC에서 피타고라스 정리로 빗변 AC의 길이를 구할 수 있다.", "삼각형 ABC의 넓이를 밑변이 BC인 경우와 AC인 경우로 각각 나타내면 같다."]}
+{"sample_id": "wrong-region", "images": ["shapes.png"], "caption_conditions": [{"fact": "빨간 원이 있다.", "bbox": [0.6, 0.5, 0.85, 0.9]}]}

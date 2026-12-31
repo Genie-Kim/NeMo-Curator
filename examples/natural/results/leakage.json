@@ -1,0 +1,142 @@
+{
+  "all": {
+    "jobs": 40,
+    "empty": 0,
+    "first_pass": 34,
+    "recovered": 3,
+    "first": {
+      "leaks": 0,
+      "n": 40,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 6,
+      "rate": 0.0
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 46,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 37,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "sft": {
+    "jobs": 16,
+    "empty": 0,
+    "first_pass": 14,
+    "recovered": 0,
+    "first": {
+      "leaks": 0,
+      "n": 16,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 2,
+      "rate": 0.0
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 18,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 14,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "dense": {
+    "jobs": 20,
+    "empty": 0,
+    "first_pass": 19,
+    "recovered": 1,
+    "first": {
+      "leaks": 0,
+      "n": 20,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 21,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 20,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "captions": {
+    "jobs": 24,
+    "empty": 0,
+    "first_pass": 20,
+    "recovered": 3,
+    "first": {
+      "leaks": 0,
+      "n": 24,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 4,
+      "rate": 0.0
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 28,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 23,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "comparative": {
+    "jobs": 4,
+    "empty": 0,
+    "first_pass": 1,
+    "recovered": 2,
+    "first": {
+      "leaks": 0,
+      "n": 4,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 3,
+      "rate": 0.0
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 7,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 3,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  }
+}

@@ -1,0 +1,145 @@
+{
+  "model": "gpt-6-luna",
+  "backend": "codex",
+  "sft_source": "codex-luna-v2",
+  "pretrain_source": "codex-luna-captions-v3",
+  "runs": {
+    "codex-luna": {
+      "calls": 13,
+      "summary": {
+        "input_sha256": "8b833540467b33f933458b9b185a64414bf4c4627a8c35475d7928eb307e8eb7",
+        "recipe_sha256": "54be477f86bcb1e44ac25333de238d7cf489b096697121f6d82fa23752620d87",
+        "prompt_sha256": "42bb69ed87df8ae4d19d7b81daac4ceb9350a88d7505358edff71fafd5595a48",
+        "rows": 2,
+        "duplicates": 2,
+        "counts": {
+          "rejected": 3,
+          "accepted": 4
+        },
+        "by_kind": {
+          "comparative": {
+            "accepted": 1,
+            "total": 1,
+            "attempts": 1,
+            "reviews": 1,
+            "visual_failures": 0
+          },
+          "dense": {
+            "rejected": 1,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 1,
+            "accepted": 1
+          },
+          "sft": {
+            "rejected": 1,
+            "total": 2,
+            "attempts": 2,
+            "accepted": 1,
+            "reviews": 1,
+            "visual_failures": 0
+          },
+          "short": {
+            "accepted": 1,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 1,
+            "rejected": 1
+          }
+        },
+        "rejection_reasons": {
+          "answer_mismatch": 1,
+          "judge_rejected": 2
+        }
+      }
+    },
+    "codex-luna-v2": {
+      "calls": 14,
+      "summary": {
+        "input_sha256": "8b833540467b33f933458b9b185a64414bf4c4627a8c35475d7928eb307e8eb7",
+        "recipe_sha256": "76597fc493b02fd9adc6a81b13d1ab1bad5c2bd11e76c3008fbb2ee72daf9906",
+        "prompt_sha256": "0d46a314ff2be1bfd1ee5d27538e4076be280669ace4a5aff0fb72e316f3fd72",
+        "rows": 2,
+        "duplicates": 2,
+        "counts": {
+          "accepted": 4,
+          "rejected": 3
+        },
+        "by_kind": {
+          "comparative": {
+            "rejected": 1,
+            "total": 1,
+            "attempts": 1,
+            "reviews": 1,
+            "visual_failures": 1
+          },
+          "dense": {
+            "rejected": 1,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 1,
+            "accepted": 1
+          },
+          "sft": {
+            "accepted": 2,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 0
+          },
+          "short": {
+            "rejected": 1,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 1,
+            "accepted": 1
+          }
+        },
+        "rejection_reasons": {
+          "judge_rejected": 3
+        }
+      }
+    },
+    "codex-luna-captions-v3": {
+      "calls": 10,
+      "summary": {
+        "input_sha256": "8b833540467b33f933458b9b185a64414bf4c4627a8c35475d7928eb307e8eb7",
+        "recipe_sha256": "e9432ac9c91356c70bcc530a78b2f75be5e9583d66b78b13fa343809219e92db",
+        "prompt_sha256": "3e9e049e6e39d6534859aed7ecd4a69c50549e4d47a17d05e2fac50a8ef96041",
+        "rows": 2,
+        "duplicates": 2,
+        "counts": {
+          "accepted": 5
+        },
+        "by_kind": {
+          "comparative": {
+            "accepted": 1,
+            "total": 1,
+            "attempts": 1,
+            "reviews": 1,
+            "visual_failures": 0
+          },
+          "dense": {
+            "accepted": 2,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 0
+          },
+          "short": {
+            "accepted": 2,
+            "total": 2,
+            "attempts": 2,
+            "reviews": 2,
+            "visual_failures": 0
+          }
+        },
+        "rejection_reasons": {}
+      }
+    }
+  }
+}

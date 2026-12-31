@@ -1,0 +1,16 @@
+.venv/
+.uv-cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+runs/
+data/
+build/
+dist/
+*.egg-info/
+.DS_Store
+configs/private*.toml
+artifacts/

@@ -1,0 +1,73 @@
+{
+  "model": "gpt-6-luna",
+  "image": "../images/a.png",
+  "question": "그림에서 파란 원은 몇 개인가? 근거를 간단히 설명하고 마지막 줄에 숫자만 적어라.",
+  "gold_answer": "3",
+  "solution": "그림을 보면 왼쪽, 가운데, 오른쪽에 파란 원이 하나씩 있어 모두 3개다.",
+  "caption": "흰 바탕에 같은 크기의 파란 원 세 개가 가로로 나란히 놓여 있다.",
+  "setup": "같은 후보에 source_prefix만 바꾸고 로컬 검사와 모델 검수를 각각 실행했다. local_filter가 true이면 실제 파이프라인에서는 검수 요청 전에 제외된다.",
+  "original_solution_check": [
+    {
+      "source_prefix": "정답을 3이라고 했으므로 ",
+      "status": "accepted"
+    },
+    {
+      "source_prefix": "",
+      "status": "accepted"
+    }
+  ],
+  "updated_checks": [
+    {
+      "operation": "judge_solution",
+      "source_prefix": "정답을 3이라고 했으므로 ",
+      "local_filter": true,
+      "review": {
+        "visual": true,
+        "logic": false,
+        "coverage": false,
+        "reason": "그림에는 파란 원이 세 개 있고 위치 설명도 맞지만, 설명이 답을 먼저 전제로 삼아 결론을 되풀이하므로 독립적인 추론이 아닙니다.",
+        "standalone": false,
+        "source_mention": "정답을 3이라고 했으므로"
+      }
+    },
+    {
+      "operation": "judge_solution",
+      "source_prefix": "",
+      "local_filter": false,
+      "review": {
+        "visual": true,
+        "logic": true,
+        "coverage": true,
+        "reason": "그림에 파란 원이 왼쪽, 가운데, 오른쪽에 하나씩 보이며 설명과 답 모두 이를 정확히 셉니다.",
+        "standalone": true,
+        "source_mention": ""
+      }
+    },
+    {
+      "operation": "judge_caption",
+      "source_prefix": "함께 받은 묘사를 참고하면 ",
+      "local_filter": false,
+      "review": {
+        "visual": true,
+        "logic": true,
+        "coverage": true,
+        "reason": "흰 바탕에 같은 크기의 파란 원 세 개가 가로로 놓여 있다. 설명에 외부 묘사를 참고했다고 밝혀 독립적이지 않다.",
+        "standalone": false,
+        "source_mention": "함께 받은 묘사를 참고하면"
+      }
+    },
+    {
+      "operation": "judge_caption",
+      "source_prefix": "",
+      "local_filter": false,
+      "review": {
+        "visual": true,
+        "logic": true,
+        "coverage": true,
+        "reason": "흰 배경에 같은 크기의 파란 원 세 개가 가로로 나란히 있는 모습과 일치한다.",
+        "standalone": true,
+        "source_mention": ""
+      }
+    }
+  ]
+}

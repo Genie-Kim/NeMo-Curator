@@ -1,0 +1,181 @@
+{
+  "model": "gpt-6-luna",
+  "config": "configs/conditioned-luna.toml",
+  "samples": {
+    "input_sha256": "b5cfc415df7236211e41c20bec0557443a994671c9a581dc76d1316c9f412d8a",
+    "recipe_sha256": "d23cce8dd4c7728e3df47585d7e4ad9e2ba270e96a603f7c0cfb9cc4b1474f21",
+    "prompt_sha256": "e118be1b43df5846df32609a13a7fb5d0b333ffc07908828189cb590e1553fd7",
+    "rows": 2,
+    "duplicates": 0,
+    "counts": {
+      "accepted": 2
+    },
+    "by_kind": {
+      "dense": {
+        "accepted": 1,
+        "total": 1,
+        "attempts": 1,
+        "reviews": 1,
+        "visual_failures": 0,
+        "condition_reviews": 1
+      },
+      "sft": {
+        "accepted": 1,
+        "total": 1,
+        "attempts": 1,
+        "reviews": 1,
+        "visual_failures": 0
+      }
+    },
+    "rejection_reasons": {},
+    "assessments": {
+      "altitude": {
+        "review": {
+          "visual": true,
+          "logic": true,
+          "coverage": true,
+          "reason": "그림에서 AB=15, BC=20이고 ∠B가 직각이며 BD는 AC에 수직이다. AC=25이고 넓이를 두 방식으로 같게 두면 BD=12가 되므로, 풀이와 숫자만 쓴 최종 답이 모두 타당하다.",
+          "standalone": true
+        }
+      },
+      "three-shapes": {
+        "review": {
+          "visual": true,
+          "logic": true,
+          "coverage": true,
+          "reason": "세 도형의 색, 모양, 방향과 위치가 이미지와 일치하며, 핵심 장면과 구체적인 세부 정보가 포함되어 있다.",
+          "standalone": true
+        },
+        "condition_review": {
+          "checks": [
+            {
+              "condition_id": 1,
+              "visible": true,
+              "covered": true,
+              "position_matches": true,
+              "quote": "왼쪽에는 빨간 원이 있고"
+            },
+            {
+              "condition_id": 2,
+              "visible": true,
+              "covered": true,
+              "position_matches": true,
+              "quote": "오른쪽 위에는 꼭짓점이 위를 향한 노란 삼각형이 있다."
+            },
+            {
+              "condition_id": 3,
+              "visible": true,
+              "covered": true,
+              "position_matches": true,
+              "quote": "삼각형 바로 아래에는 파란 정사각형이 배치되어 있다."
+            }
+          ],
+          "reason": "모든 조건이 이미지에서 확인되며 후보 문장에 해당 내용과 위치가 표현되어 있습니다."
+        }
+      }
+    }
+  },
+  "sales_pair": {
+    "input_sha256": "90d8d15ca6c803d2293f7467faf498f18259ffbce24d340f82fe1008d1fad5a6",
+    "recipe_sha256": "d23cce8dd4c7728e3df47585d7e4ad9e2ba270e96a603f7c0cfb9cc4b1474f21",
+    "prompt_sha256": "e118be1b43df5846df32609a13a7fb5d0b333ffc07908828189cb590e1553fd7",
+    "rows": 1,
+    "duplicates": 0,
+    "counts": {
+      "accepted": 1
+    },
+    "by_kind": {
+      "sft": {
+        "accepted": 1,
+        "total": 1,
+        "attempts": 1,
+        "reviews": 1,
+        "visual_failures": 0
+      }
+    },
+    "rejection_reasons": {},
+    "assessments": {
+      "sales-pair": {
+        "review": {
+          "visual": true,
+          "logic": true,
+          "coverage": true,
+          "reason": "두 이미지의 Notebook 수치가 각각 3월 124 sold·9 returned, 4월 157 sold·13 returned로 정확히 인용됐다. 순판매량은 115개와 144개이므로 증가량 29가 맞고, explanation에 필요한 계산이 모두 있어 자립적이다.",
+          "standalone": true
+        }
+      }
+    }
+  },
+  "contradictions": {
+    "input_sha256": "d96c0ddb9d52b5af85143dfe9cac853715c5f676488804d2d0af9024ae33d82a",
+    "recipe_sha256": "d23cce8dd4c7728e3df47585d7e4ad9e2ba270e96a603f7c0cfb9cc4b1474f21",
+    "prompt_sha256": "e118be1b43df5846df32609a13a7fb5d0b333ffc07908828189cb590e1553fd7",
+    "rows": 2,
+    "duplicates": 0,
+    "counts": {
+      "rejected": 2
+    },
+    "by_kind": {
+      "dense": {
+        "rejected": 1,
+        "total": 1,
+        "attempts": 1,
+        "reviews": 1,
+        "visual_failures": 0
+      },
+      "sft": {
+        "rejected": 1,
+        "total": 1,
+        "attempts": 1
+      }
+    },
+    "rejection_reasons": {
+      "answer_mismatch": 1,
+      "judge_rejected": 1
+    },
+    "assessments": {
+      "wrong-altitude": {
+        "rejection": "answer_mismatch"
+      },
+      "wrong-region": {
+        "review": {
+          "visual": true,
+          "logic": true,
+          "coverage": false,
+          "reason": "세 도형의 색상과 위치는 맞지만, dense 유형에 필요한 구체적인 세부 정보가 부족합니다.",
+          "standalone": true
+        },
+        "rejection": "judge_rejected"
+      }
+    }
+  },
+  "fixed_caption_wrong_box": {
+    "rejection": "condition_position_mismatch",
+    "condition_review": {
+      "checks": [
+        {
+          "condition_id": 1,
+          "visible": true,
+          "covered": true,
+          "position_matches": false,
+          "quote": "왼쪽에는 빨간 원이 있고"
+        },
+        {
+          "condition_id": 2,
+          "visible": true,
+          "covered": true,
+          "position_matches": true,
+          "quote": "오른쪽 위에는 꼭짓점이 위를 향한 노란 삼각형이 있다."
+        },
+        {
+          "condition_id": 3,
+          "visible": true,
+          "covered": true,
+          "position_matches": true,
+          "quote": "삼각형 바로 아래에는 파란 정사각형이 배치되어 있다."
+        }
+      ],
+      "reason": "1번은 빨간 원이 왼쪽에 있다는 설명은 있지만, 지정된 위치 영역과 일치하지 않습니다. 2번과 3번은 사실과 위치가 모두 맞습니다."
+    }
+  }
+}

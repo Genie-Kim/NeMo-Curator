@@ -1,0 +1,114 @@
+{
+  "all": {
+    "jobs": 5,
+    "empty": 0,
+    "first_pass": 5,
+    "recovered": 0,
+    "first": {
+      "leaks": 0,
+      "n": 5,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 0,
+      "rate": null
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 5,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 5,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "comparative": {
+    "jobs": 1,
+    "empty": 0,
+    "first_pass": 1,
+    "recovered": 0,
+    "first": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 0,
+      "rate": null
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "captions": {
+    "jobs": 1,
+    "empty": 0,
+    "first_pass": 1,
+    "recovered": 0,
+    "first": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 0,
+      "rate": null
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 1,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  },
+  "sft": {
+    "jobs": 4,
+    "empty": 0,
+    "first_pass": 4,
+    "recovered": 0,
+    "first": {
+      "leaks": 0,
+      "n": 4,
+      "rate": 0.0
+    },
+    "retry": {
+      "leaks": 0,
+      "n": 0,
+      "rate": null
+    },
+    "generated": {
+      "leaks": 0,
+      "n": 4,
+      "rate": 0.0
+    },
+    "accepted": {
+      "leaks": 0,
+      "n": 4,
+      "rate": 0.0
+    },
+    "filter_flags": 0,
+    "confirmed_flags": 0
+  }
+}
