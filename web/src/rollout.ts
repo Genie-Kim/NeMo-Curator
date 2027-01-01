@@ -1,3 +1,4 @@
+import { contract, registry } from './registry'
 import type { Workflow } from './api'
 import { path, branches, has, type Branch } from './workflow'
 
@@ -15,6 +16,7 @@ export type Rollout = {
   count: number
   min_score: number
   rubrics: Rubric[]
+  filters?: string[] | null
 }
 
 export type RangeResult = Pick<Rollout, 'input' | 'output'> & {
@@ -32,8 +34,6 @@ export type RangeResult = Pick<Rollout, 'input' | 'output'> & {
 }
 export type RolloutResult = { rollout_ranges?: RangeResult[] }
 
-export const rubricName = { judge: 'LLM Judge', answer: '정답 일치', length: '글자 수' }
-
 // Port IDs refer to the first and last included nodes, in connection order.
 export function segment(nodes: string[], spec: Rollout) {
   const start = nodes.indexOf(spec.input),
@@ -48,13 +48,13 @@ export function rangePath(graph: Workflow, spec: Rollout) {
 export function outputKind(graph: Workflow, output: string) {
   const node = graph.nodes.find((n) => n.id === output)
   if (!node) return null
-  if (node.op === 'solve' || node.op === 'caption') return node.op
-  if (node.op === 'rewrite') return path(graph, 'solve').includes(output) ? 'solve' : 'caption'
+  if (registry.nodes[node.op]?.role === 'teacher')
+    return path(graph, 'solve').includes(output) ? 'solve' : 'caption'
   return 'decision'
 }
 
 export function rolloutIssue(graph: Workflow, ranges: Rollout[] = []) {
-  if (ranges.length > 2) return '롤아웃 구간은 두 개까지 추가할 수 있습니다.'
+  if (ranges.length > registry.max_ranges) return '롤아웃 구간은 두 개까지 추가할 수 있습니다.'
   const used = new Set<string>()
   for (const [i, spec] of ranges.entries()) {
     const section = '구간 ' + (i + 1)
@@ -68,10 +68,10 @@ export function rolloutIssue(graph: Workflow, ranges: Rollout[] = []) {
     const target = outputKind(graph, spec.output)
     for (const [index, r] of spec.rubrics.entries()) {
       const title = section + ' · 루브릭 ' + (index + 1)
-      if (target === 'decision' && r.kind !== 'judge')
-        return title + '에서 검수 결과를 평가하려면 LLM Judge를 선택하세요.'
-      if (target !== 'solve' && r.kind === 'answer')
-        return title + '의 정답 일치는 풀이 텍스트에만 적용할 수 있습니다.'
+      if (!target || !registry.rubrics[r.kind]?.outputs.includes(target))
+        return target === 'decision'
+          ? title + '에서 검수 결과를 평가하려면 LLM Judge를 선택하세요.'
+          : title + '의 정답 일치는 풀이 텍스트에만 적용할 수 있습니다.'
       if (r.kind === 'judge' && !r.prompt?.trim()) return title + '에 채점 기준을 입력하세요.'
       if (r.kind === 'length') {
         if (r.min_chars == null && r.max_chars == null)
@@ -87,15 +87,17 @@ export function rolloutIssue(graph: Workflow, ranges: Rollout[] = []) {
 export const forBranch = (graph: Workflow, branch: Branch, ranges: Rollout[] = []) =>
   ranges.filter((r) => segment(path(graph, branch), r).length > 0)
 
-const modelNodes = (nodes: string[]) => nodes.filter((id) => !id.startsWith('check-')).length
+export const judgeCount = (spec: Rollout) =>
+  spec.rubrics.filter((r) => registry.rubrics[r.kind]?.calls_model).length
+
+const modelNodes = (nodes: string[]) => nodes.filter((id) => contract(id)?.role).length
 
 // Outside ranges each step runs once. Ranges are disjoint, so their costs add.
 export function maxCalls(nodes: string[], ranges: Rollout[] = []) {
   return ranges.reduce((calls, spec) => {
     const repeated = segment(nodes, spec)
     if (!repeated.length) return calls
-    const judges = spec.rubrics.filter((r) => r.kind === 'judge').length
-    return calls + modelNodes(repeated) * (spec.count - 1) + judges * spec.count
+    return calls + modelNodes(repeated) * (spec.count - 1) + judgeCount(spec) * spec.count
   }, modelNodes(nodes))
 }
 

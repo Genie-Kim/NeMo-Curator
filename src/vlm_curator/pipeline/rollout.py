@@ -2,19 +2,23 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Event
 
 from pydantic import ValidationError
 
 from ..backend import Backend, BackendError, EndpointError
 from ..config import PipelineSettings, RolloutSettings
+from ..quality.policies import check_candidate
 from ..recipe import Caption, Solution
+from ..rubrics.registry import RUBRICS
 from ..workflow import WorkflowNode
+from ..workflow.compiler import Block
 from .debug import DebugPlan
 from .export import preview_text, public_decision
 from .node_requests import NodeInputs
 from .scoring import evaluate
+from .telemetry import rollout_context
 
 
 @dataclass
@@ -24,17 +28,22 @@ class PathState:
     record: dict
     candidate: Solution | Caption | None = None
     checked: bool = False
+    generation: int | None = None
+    range_id: str | None = None
+    draw_index: int | None = None
+    reviewed: frozenset[str] = frozenset()
 
     def fork(self) -> "PathState":
         # Prior steps and validated candidates are immutable to downstream nodes.
         # Each invocation appends its own steps and replaces top-level fields.
         record = {**self.record, "nodes": self.record["nodes"].copy()}
-        return PathState(record, self.candidate, self.checked)
+        return replace(self, record=record)
 
     def adopt(self, other: "PathState"):
         self.record.clear()
         self.record.update(other.record)
         self.candidate, self.checked = other.candidate, other.checked
+        self.generation, self.reviewed = other.generation, other.reviewed
 
 
 Execute = Callable[[list[WorkflowNode], PathState], str | None]
@@ -56,22 +65,18 @@ class Sections:
     debug: DebugPlan | None
 
     def run(
-        self, path: list[WorkflowNode], state: PathState, execute: Execute, ranges: list[dict]
+        self, blocks: tuple[Block, ...], state: PathState, execute: Execute, ranges: list[dict]
     ) -> str | None:
-        """Walk the graph once. Only the nodes between each pair of ports repeat."""
-        starts = {spec.input: spec for spec in self.settings.rollouts}
-        ids = [node.id for node in path]
-        cursor = 0
-        for i, node in enumerate(path):
-            spec = starts.get(node.id)
-            if not spec:
-                continue
-            if cursor < i and (reason := execute(path[cursor:i], state)):
+        """Each compiled block executes once except an explicit repeated section."""
+        for block in blocks:
+            nodes = list(block.nodes)
+            if block.rollout:
+                reason = self._repeat(nodes, block.rollout, state, execute, ranges)
+            else:
+                reason = execute(nodes, state)
+            if reason:
                 return reason
-            cursor = ids.index(spec.output, i) + 1
-            if reason := self._repeat(path[i:cursor], spec, state, execute, ranges):
-                return reason
-        return execute(path[cursor:], state) if cursor < len(path) else None
+        return None
 
     def _repeat(
         self,
@@ -101,23 +106,26 @@ class Sections:
         for index in range(1, spec.count + 1):
             if self.stop.is_set():
                 return "interrupted"
-            self.report("rollout", index)
-            draw = state.fork()
-            del events[prefix:]
-            row = dict(index=index, attempts=1, status="failed", text="", score=None, scores=[])
-            comparison["rollouts"].append(row)
-            try:
-                reason = execute(nodes, draw)
-                if reason == "interrupted" or self.stop.is_set():
-                    return "interrupted"
-                self._rate(draw, spec, row, reason, on_judge)
-            except EndpointError:
-                # Never publish an earlier winner when the provider went offline.
-                state.adopt(draw)
-                raise EndpointError("Rollout endpoint unavailable") from None
-            except (BackendError, ValidationError):
-                # A malformed generation or grade only invalidates this draw.
-                row["status"] = "failed"
+            range_id = f"{spec.input}..{spec.output}"
+            with rollout_context(range_id, index):
+                self.report("rollout", index)
+                draw = state.fork()
+                draw.range_id, draw.draw_index = range_id, index
+                del events[prefix:]
+                row = dict(index=index, attempts=1, status="failed", text="", score=None, scores=[])
+                comparison["rollouts"].append(row)
+                try:
+                    reason = execute(nodes, draw)
+                    if reason == "interrupted" or self.stop.is_set():
+                        return "interrupted"
+                    self._rate(draw, spec, row, reason, on_judge)
+                except EndpointError:
+                    # Never publish an earlier winner when the provider went offline.
+                    state.adopt(draw)
+                    raise EndpointError("Rollout endpoint unavailable") from None
+                except (BackendError, ValidationError):
+                    # A malformed generation or grade only invalidates this draw.
+                    row["status"] = "failed"
             if self.stop.is_set():
                 return "interrupted"
             if best is None or _rank(row) > _rank(best):
@@ -163,6 +171,15 @@ class Sections:
 
         if not reason:
             self.report("score_rollout", row["index"])
+            reason = check_candidate(
+                draw.candidate,
+                self.inputs.job,
+                self.settings,
+                filters=spec.filters,
+                strict_review=True,
+            )
+            if reason:
+                row.update(status="rejected", rejection=reason)
         score, scores = evaluate(
             self.backend,
             self.inputs.job,
@@ -178,7 +195,7 @@ class Sections:
         row.update(score=score, scores=scores)
         if reason or self.stop.is_set():
             return
-        if any(s["kind"] == "answer" and not s["score"] for s in scores):
+        if any(RUBRICS[s["kind"]].required and not s["score"] for s in scores):
             row.update(status="rejected", rejection="answer_mismatch")
         elif score is None:
             raise BackendError("Missing rollout score")

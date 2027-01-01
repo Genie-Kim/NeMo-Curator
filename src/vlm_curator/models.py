@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .profiles import Profile
+from .workflow.registry import Task
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Kind = Literal["sft", "short", "dense", "comparative"]
@@ -64,3 +65,7 @@ class Job(BaseModel):
     sample: Sample
     image_ids: list[str]
     profile: Profile | None = None
+
+    @property
+    def task(self) -> Task:
+        return "solve" if self.kind == "sft" else "caption"

@@ -332,9 +332,22 @@ def test_checked_workspace_handles_conflicting_labels_and_profiles(tmp_path):
     with ds.config_path.open("a") as stream:
         stream.write('\n[[pipeline.profiles]]\nname="brief"\nlanguage="ko"\n')
     Experiment(ds, "solve", SMALL, profile="brief").execute("v1", backend=Script())
+    registry = Registry(ds)
+    # Before format 2 the optimizer saved prompts alone. Such versions still
+    # require the corresponding profile definitions in pipeline.toml.
+    legacy = registry.versions / "prompt-only"
+    registry.load("v1")[1].save(legacy, source=True)
+    (legacy / "version.json").write_text(
+        json.dumps({"prompt_sha256": registry.metadata("v1")["prompt_sha256"]})
+    )
     ds.config_path.write_text(ds.config_path.read_text().replace('"brief"', '"compact"'))
     with pytest.raises(ValueError, match="missing profile"):
-        Registry(ds).activate("v1")
+        registry.activate("prompt-only")
+    registry.activate("v1")
+    config, prompts = registry.load()
+    assert [p.name for p in config.pipeline.profiles] == ["brief"]
+    assert prompts.guidance == {"solve": {"brief": IDEAS[0]}}
+    assert registry.load("base")[0].pipeline.profiles[0].name == "compact"
 
 
 def test_stop_before_any_model_request_when_split_has_no_relevant_task(tmp_path):

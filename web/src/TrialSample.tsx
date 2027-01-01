@@ -89,9 +89,13 @@ export function TrialSample({
   const profiles = draft.settings.pipeline.profiles
   const params = new URLSearchParams({ kind, q, offset: String(offset), limit: String(limit) })
   if (run) params.set('run', run)
-  const { data, error: readError } = useData<{ items: Choice[]; more: boolean }>(
-    url + '/choices?' + params.toString(),
-  )
+  else params.set('version', draft.version)
+  const { data, error: readError } = useData<{
+    items: Choice[]
+    more: boolean
+    captions?: string[]
+  }>(url + '/choices?' + params.toString())
+  const captions = data?.captions ?? config.captions
   const job = data?.items.find((j) => j.id === id) || data?.items[0]
   const branch = job?.kind === 'sft' ? 'solve' : 'caption'
   const { rollouts } = draft.settings.pipeline
@@ -143,13 +147,11 @@ export function TrialSample({
         >
           {all === '' && <option value="">모든 유형</option>}
           {!!caption.length && <option value="caption">모든 캡션</option>}
-          {[...(solve.length ? ['sft'] : []), ...(caption.length ? config.captions : [])].map(
-            (k) => (
-              <option key={k} value={k}>
-                {kindName(k)}
-              </option>
-            ),
-          )}
+          {[...(solve.length ? ['sft'] : []), ...(caption.length ? captions : [])].map((k) => (
+            <option key={k} value={k}>
+              {kindName(k)}
+            </option>
+          ))}
         </Select>
         <SearchBox
           placeholder="샘플 ID 검색"
@@ -260,6 +262,12 @@ export function TrialSample({
                 '회 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
           <br />
           테스트는 실행 기록과 학습 파일에 저장되지 않습니다.
+          {draft.settings.pipeline.curation && (
+            <>
+              <br />
+              배치 정제는 샘플 테스트와 노드 디버깅에 적용되지 않습니다.
+            </>
+          )}
         </small>
         <button
           className="primary"

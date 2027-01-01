@@ -162,7 +162,9 @@ def test_separate_datasets_stage_order_private_inputs_and_export(tmp_path):
     ],
 )
 def test_dropping_a_local_gate_does_not_bypass_export_checks(tmp_path, path, replies, reason):
-    out, stats, rows = execute(tmp_path, workflow(path), Script(*replies))
+    out, stats, rows = execute(
+        tmp_path, workflow(path), Script(*replies), quality_mode="experiment"
+    )
     assert stats["counts"] == {"rejected": 1}
     assert stats["rejection_reasons"] == {reason: 1}
     attempt = rows[0]["attempts"][0]
@@ -175,7 +177,7 @@ def test_review_rejection_ends_path_before_rewrite(tmp_path):
     backend = Script(
         SOLUTION | {"explanation": "STALE candidate"}, REVIEW | {"source_mention": "STALE"}
     )
-    _, stats, rows = execute(tmp_path, workflow(path), backend)
+    _, stats, rows = execute(tmp_path, workflow(path), backend, quality_mode="experiment")
     assert stats["counts"] == {"rejected": 1}
     (first,) = rows[0]["attempts"]
     assert first["rejection"] == "reference_leak" and first["rejected_by"] == "review-1"
@@ -252,6 +254,7 @@ def test_demo_replays_custom_nodes_and_out_of_order_judges(tmp_path, monkeypatch
     assert stats["by_kind"]["sft"]["reviews"] > stats["by_kind"]["sft"]["total"]
     ds = Dataset(tmp_path / "이미지-캡션")
     cfg = ds.config()
+    cfg.pipeline.quality_mode = "experiment"
     cfg.pipeline.workflow = workflow(["caption", "judge_conditions", "rewrite-2", "review-2"])
     stats = run(cfg, ds.manifest("train"), ds.runs / "graph")
     assert sum(stats["counts"].values()) == 16

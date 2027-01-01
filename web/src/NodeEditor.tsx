@@ -1,7 +1,8 @@
+import { registry, type ModelRole } from './registry'
 import { useState } from 'react'
 import { FileText, RotateCcw, SlidersHorizontal, WholeWord } from 'lucide-react'
 import type { Model, WorkflowNode } from './api'
-import { modelRoles, type ModelRole, type PipelineSettings } from './editor-api'
+import type { PipelineSettings } from './editor-api'
 import { Effort, NumberField, patchPipeline, type NodeEditorProps } from './node/fields'
 import { ProfileEditor } from './node/ProfileEditor'
 import { TemplateEditor } from './node/TemplateEditor'
@@ -11,8 +12,9 @@ import './node-editor.css'
 export function NodeEditor(props: NodeEditorProps) {
   const { stage, draft, update } = props
   const node = draft.settings.pipeline.workflow?.nodes.find((n) => n.id === stage)
-  const custom = node?.op === 'rewrite' || node?.op === 'review'
-  const role = custom ? (node.op === 'rewrite' ? 'teacher' : 'judge') : modelRoles.get(stage)
+  const spec = registry.nodes[node?.op ?? stage]
+  const custom = !!node && spec?.repeated
+  const role = spec?.role
   const teacher = role === 'teacher'
   const [tab, setTab] = useState('prompt')
   const tabs = [

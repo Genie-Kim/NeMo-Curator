@@ -12,6 +12,7 @@ from ..profiles import BANDS
 from ..recipe import Prompts
 from .lease import exclusive
 from .manifest import digest, prepare
+from .usage import prepare_usage
 
 SCHEMA = """
 CREATE TABLE samples (id TEXT PRIMARY KEY);
@@ -21,7 +22,7 @@ CREATE TABLE jobs (
     status TEXT DEFAULT 'pending', result TEXT,
     stage TEXT DEFAULT 'pending', attempt INTEGER DEFAULT 0, updated_at REAL
 );
-CREATE TABLE run (meta TEXT);
+CREATE TABLE run (meta TEXT, usage_partial INTEGER DEFAULT 0);
 """
 
 
@@ -51,6 +52,7 @@ def _prepare_history(db: sqlite3.Connection) -> None:
         )
         db.execute("CREATE INDEX IF NOT EXISTS events_job ON events(job_id)")
         db.execute("CREATE INDEX IF NOT EXISTS events_stage_time ON events(stage, ts)")
+        prepare_usage(db)
         db.execute("CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, stage)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_stage ON jobs(stage)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_kind ON jobs(kind, status, stage)")
@@ -93,6 +95,10 @@ def initialize(
         },
     )
     # Keep pre-conditioning checkpoints resumable under the default recipe.
+    if not config.pipeline.curation:
+        settings["pipeline"].pop("curation")
+    if config.pipeline.quality_mode == "production":
+        settings["pipeline"].pop("quality_mode")
     if config.pipeline.conditioning == "blind":
         settings["pipeline"].pop("conditioning")
     if not config.pipeline.blind_retry:
@@ -118,12 +124,14 @@ def initialize(
     version = 2 if config.pipeline.conditioning == "reference" else 1
     if config.pipeline.profiles:
         version = 3  # Language, public SFT instructions and length/term checks.
-    if config.pipeline.rollouts:
-        version = 4  # Select a winner at each configured range's output.
     if not config.pipeline.sft:
         # Old caption plans could schedule multiple rows per sample or use a
         # single image of a pair. Never resume those with the joint caption policy.
         version = 5
+    if config.pipeline.rollouts:
+        version = 6  # Pre-selection filters affect both SFT and caption winners.
+    if config.pipeline.curation:
+        version = 7  # Optional dataset-wide input and export policy.
     recipe = {"format": version, "config": settings, "templates": prompts.templates}
     if config.pipeline.profiles:
         recipe["length_bands"] = BANDS
@@ -145,7 +153,7 @@ def initialize(
             "recipe_sha256": digest(recipe),
             "prompt_sha256": digest(prompts.templates),
         }
-        db.execute("INSERT INTO run VALUES (?)", (encode(meta),))
+        db.execute("INSERT INTO run (meta) VALUES (?)", (encode(meta),))
         return meta
 
 

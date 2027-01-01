@@ -6,8 +6,9 @@ from dataclasses import asdict, dataclass
 from typing import Protocol
 
 from ..backend import Backend
+from ..workflow.registry import Task
 from .strategies import validate_instruction
-from .trials import Meter, Target
+from .trials import Meter
 
 
 class Proposer(Protocol):
@@ -68,7 +69,7 @@ def search(
     *,
     baseline: Candidate,
     scope: str,
-    target: Target,
+    target: Task,
     seed: int,
     generations: int,
     population: int,

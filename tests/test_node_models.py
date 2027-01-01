@@ -144,17 +144,31 @@ model = "reviewer"
 def test_empty_overrides_preserve_legacy_versions_and_checkpoint_digest(ds):
     edit = _draft(ds)
     assert "node_models" not in edit.settings["pipeline"]
-    previous = digest({"templates": edit.templates, "settings": edit.settings})
-    edit.settings["pipeline"]["node_models"] = {}
-    assert publish(ds, edit, "old")["revision"] == previous
+    # Recreate a V1 file as written before node overrides existed. The HTTP
+    # revision now also covers the pinned settings that V1 did not store.
     registry = Registry(ds)
+    _, prompts = registry.load()
+    previous = digest({"templates": edit.templates, "settings": edit.settings})
+    folder = registry.versions / "old"
+    prompts.save(folder, source=True)
+    manifest = dict(
+        settings=edit.settings,
+        recipe_sha256=previous,
+        prompt_sha256=digest(prompts.templates),
+        source="manual",
+    )
+    (folder / "version.json").write_text(json.dumps(manifest))
+    edit.settings["pipeline"]["node_models"] = {}
+    assert publish(ds, edit, "new")["revision"] == edit.revision
+    assert registry.metadata("old")["recipe_sha256"] == previous
     assert "node_models" not in registry.metadata("old")["settings"]["pipeline"]
 
     ds.config_path.write_text(
         ds.config_path.read_text()
         + '\n[pipeline.node_models.solve]\nmodel = "new"\ntemperature = 0.1\nmax_tokens = 123\n'
     )
-    assert describe(ds, "old")["revision"] == previous
+    assert describe(ds, "old")["revision"] == edit.revision
+    assert describe(ds, "new")["revision"] == edit.revision
     config, prompts = registry.load("old")
     assert config.pipeline.node_models == {}
     newer, _ = registry.load()

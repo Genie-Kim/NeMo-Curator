@@ -10,7 +10,9 @@ import pytest
 from PIL import Image
 
 from vlm_curator.backend import EndpointError
+from vlm_curator.cli import main
 from vlm_curator.datasets import create
+from vlm_curator.datasets.scaffold import pipeline_toml
 from vlm_curator.pipeline import runner
 
 pytest.importorskip("starlette")
@@ -129,6 +131,61 @@ def finished(client, token, state="completed"):
             return status
         time.sleep(0.01)
     pytest.fail(f"Trial did not settle: {status}")
+
+
+def test_registry_matches_cli_node_and_rubric_contracts(client, capsys):
+    registry = checked(client.get("/api/registry"))
+    assert main(["nodes"]) == 0
+    assert registry == json.loads(capsys.readouterr().out)
+    assert registry["nodes"]["judge_solution"]["role"] == "judge"
+    assert "answer" in registry["rubrics"]
+
+
+def unreviewed_preview(client):
+    payload = preview(client)
+    graph = checked(client.get(API + "/recipe"))["default_workflow"]
+    path = ["loading", "solve", "check-solve", "exporting"]
+    graph["nodes"] = [n for n in graph["nodes"] if n["id"] in path]
+    graph["edges"] = [dict(source=a, target=b) for a, b in pairwise(path)]
+    payload["draft"]["settings"]["pipeline"]["workflow"] = graph
+    return payload
+
+
+def test_production_can_preview_but_cannot_start_without_review(client, ds, model):
+    payload = unreviewed_preview(client)
+    task = post(client, "/trials", payload, 202)
+    after = finished(client, task["id"])["result"]["after"]
+    assert after["text"] == "Counting each corner gives three.\n3"
+    saved = post(client, "/versions", dict(name="draft", draft=payload["draft"]))
+    assert saved["quality_mode"] == "production"
+    blocked = post(client, "/start", dict(name="unsafe", version="draft", limit=1), 409)
+    assert "judge_solution" in blocked["error"]
+    assert [r.operation for r in model.calls] == ["solve"]
+    assert not list(ds.runs.iterdir())
+
+
+def test_experiment_can_run_without_review_but_has_no_training_exports(client, ds, model):
+    config = ds.config()
+    config.pipeline.quality_mode = "experiment"
+    ds.config_path.write_text(pipeline_toml(config))
+    payload = unreviewed_preview(client)
+    saved = post(client, "/versions", dict(name="draft", draft=payload["draft"]))
+    assert saved["quality_mode"] == "experiment"
+    post(client, "/start", dict(name="trial", version="draft", limit=1), 202)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run = checked(client.get(API + "?run=trial"))["run"]
+        if run["state"] in {"completed", "error"}:
+            break
+        time.sleep(0.02)
+    assert run["state"] == "completed" and run["counts"]["accepted"] == 1
+    assert [r.operation for r in model.calls] == ["solve"]
+    assert run["exports"] == []
+    path = API + "/runs/trial"
+    detail = client.get(path + "/jobs/1").raise_for_status().json()
+    assert detail["attempts"] and detail["training"] is None
+    for kind in ("sft", "pretrain"):
+        checked(client.get(path + "/export/" + kind), 404)
 
 
 def test_train_choice_thumbnail_and_temporary_comparison(client, ds, model):
@@ -365,3 +422,63 @@ def test_read_only_and_missing_mutation_header_block_editor_routes(client, ds, m
             assert readonly.post(API + path, headers=HEADERS, json={}).status_code == 403
             assert client.post(API + path, json={}).status_code == 403
     assert not model.calls
+
+
+def test_batch_editor_shards_and_versions_use_same_policy_as_cli(client, ds, model, capsys):
+    original = ds.manifest("train")
+    rows = original.read_text().splitlines()
+    original.write_text("")
+    parts = ds.data / "train"
+    parts.mkdir()
+    for n, row in enumerate(rows):
+        (parts / f"{n}.jsonl").write_text(row + "\n")
+
+    payload = preview(client)
+    payload["draft"]["settings"]["pipeline"]["curation"] = {
+        "engine": "local",
+        "dedup_output": "text",
+        "batch_size": 1,
+        "shard_rows": 1,
+    }
+    name = "batch-web"
+    saved = post(client, "/versions", dict(name=name, draft=payload["draft"]))
+    assert saved["active"] == "base"
+    assert main(["plan", str(ds.root), "--version", name]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["curation"] == saved["settings"]["pipeline"]["curation"]
+    assert plan["samples"] == 2 and not model.calls
+    post(client, "/start", dict(name="curated", version=name), 202)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run = checked(client.get(API + "?run=curated"))["run"]
+        if run["state"] in {"completed", "error"}:
+            break
+        time.sleep(0.02)
+    assert run["state"] == "completed"
+    assert run["counts"]["accepted"] == 2
+    assert run["curation"]["output_duplicates"] == 1
+    assert run["curation"]["exported"] == run["curation"]["shards"] == 1
+    # Job detail intentionally includes intermediate evidence and review notes.
+    response = client.get(API + "/runs/curated/jobs/2").raise_for_status()
+    for secret in ("private-answer", "private-hint", "private-url"):
+        assert secret not in response.text
+    removed = response.json()
+    assert removed["training"] is None and removed["curation_reason"] == "output_duplicate"
+    assert len(client.get(API + "/runs/curated/export/sft").content.splitlines()) == 1
+    assert "curation" not in checked(client.get(API + "/recipe"))["settings"]["pipeline"]
+
+
+def test_web_can_save_nemo_recipe_and_reject_unavailable_runtime(client, model, monkeypatch):
+    proposal = draft(client)
+    proposal["settings"]["pipeline"]["curation"] = {"engine": "nemo"}
+    post(client, "/versions", dict(name="linux", draft=proposal))
+
+    def unavailable():
+        raise ValueError("NeMo text curation requires Linux")
+
+    monkeypatch.setattr("vlm_curator.curation.nemo.require", unavailable)
+    response = post(client, "/start", dict(name="output", version="linux"), 409)
+    assert "Linux" in response["error"] and not model.calls
+    proposal["settings"]["pipeline"]["curation"]["batch_size"] = -1
+    response = post(client, "/versions", dict(name="invalid", draft=proposal), 409)
+    assert "배치 정제" in response["error"]

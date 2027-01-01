@@ -1,5 +1,7 @@
 # NVIDIA 백엔드
 
+**데이터셋을 대량 정제할 때** [NeMo Curator 배치 정제 가이드](curation.md)에서 `pipeline.curation.engine`, 입력·출력 샤드, Docker 설치와 GPU 중복 제거를 확인한다. 이 문서는 `pipeline.backend`에서 선택하는 모델 호출 경로를 다룬다.
+
 [위키 홈](README.md) · [설정 예시](../configs/local.toml) · [어댑터 소스](../src/vlm_curator/nvidia.py) · [통합 테스트](../tests/test_nvidia.py)
 
 생성 모델과 검수 모델은 각각 OpenAI 호환 `/v1/chat/completions` API를 제공해야 한다. 이미지 두 장을 비교하려면 **두 서버 모두 한 요청에 이미지 두 장을 받을 수 있어야 한다.** 이 프로젝트는 모델 가중치를 내려받거나 추론 서버를 시작하지 않는다.

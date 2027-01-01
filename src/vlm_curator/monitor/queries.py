@@ -1,34 +1,22 @@
 """Read checkpoint snapshots without touching the writer or copying whole audit logs."""
 
 import json
-import sqlite3
-from contextlib import closing, contextmanager
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
 from ..config import PipelineSnapshot
 from ..models import Job
-from ..optimizer.registry import named_path
-from ..pipeline.export import training_row
+from ..pipeline.export import exports_training, rollout_results, training_row
 from ..pipeline.lease import file_busy
 from ..pipeline.media import identify
+from ..pipeline.reader import snapshot
+from ..pipeline.usage import attach_details, usage_summary
+from ..recipes.versions import named_path
 from ..workflow import recorded_workflow
 
 TERMINAL = ("accepted", "rejected", "failed")
 BUSY = ("starting", "running", "stopping")
-
-
-@contextmanager
-def snapshot(path: Path):
-    db_path = named_path(path, "state.sqlite3")
-    if not db_path.is_file():
-        raise FileNotFoundError
-    with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("BEGIN")
-        yield db
 
 
 def has_events(db):
@@ -100,6 +88,7 @@ def _stats(path: Path, generation: tuple):
             first = db.execute("SELECT ts FROM events ORDER BY id LIMIT 1").fetchone()
             last = db.execute("SELECT ts,stage FROM events ORDER BY id DESC LIMIT 1").fetchone()
         meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
+        usage = usage_summary(db, stages.get("accepted", 0))
     return {
         "stages": stages,
         "checks": checks,
@@ -114,12 +103,34 @@ def _stats(path: Path, generation: tuple):
         "templates": meta["templates"],
         "hash": meta["prompt_sha256"],
         "recipe_hash": meta.get("recipe_sha256"),
+        "usage": usage,
     }
 
 
 def run_metadata(path: Path) -> dict:
     run_json = named_path(path, "run.json")
     return json.loads(run_json.read_text(encoding="utf-8")) if run_json.is_file() else {}
+
+
+def _curation_report(path: Path, recipe_hash: str | None) -> dict | None:
+    summary = named_path(path, "summary.json")
+    if not summary.is_file() or not recipe_hash:
+        return None
+    saved = json.loads(summary.read_text(encoding="utf-8"))
+    fields = (
+        "input_filtered",
+        "input_duplicates",
+        "output_filtered",
+        "output_duplicates",
+        "exported",
+        "shards",
+    )
+    counts = saved.get("curation")
+    if saved.get("recipe_sha256") != recipe_hash or not isinstance(counts, dict):
+        return None
+    if not all(type(counts.get(key)) is int and counts[key] >= 0 for key in fields):
+        return None
+    return {key: counts[key] for key in fields}
 
 
 def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
@@ -194,8 +205,13 @@ def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
             and file.stat().st_size
         ],
     }
+    if not live and info.get("config", {}).get("pipeline", {}).get("curation"):
+        if report := _curation_report(path, stats.get("recipe_hash")):
+            result["curation"] = report
     if detail and stats:
-        result.update({k: stats[k] for k in ("config", "templates", "hash", "recipe_hash")})
+        result.update(
+            {k: stats[k] for k in ("config", "templates", "hash", "recipe_hash", "usage")}
+        )
     return result
 
 
@@ -278,15 +294,12 @@ def events(path, before, limit, job_id=None, stage=""):
             + " ORDER BY e.id DESC LIMIT ?",
             (*args, limit + 1),
         ).fetchall()
+        items = [dict(row) for row in rows[:limit]]
+        attach_details(db, items)
         return {
-            "items": [dict(row) for row in rows[:limit]],
+            "items": items,
             "next": rows[limit - 1]["id"] if len(rows) > limit else None,
         }
-
-
-def rollout_results(result: dict) -> dict:
-    """Only the compact comparison belongs in the API, never other node caches."""
-    return {"rollout_ranges": result["rollout_ranges"]} if result.get("rollout_ranges") else {}
 
 
 def job_detail(path, job_id):
@@ -300,11 +313,26 @@ def job_detail(path, job_id):
             raise FileNotFoundError
         job = Job.model_validate_json(row["payload"])
         result = json.loads(row["result"]) if row["result"] else {}
-        training = (
-            training_row(job, result["attempts"][-1]["candidate"])
-            if row["status"] == "accepted"
-            else None
-        )
+        training = None
+        reason = None
+        if row["status"] == "accepted":
+            meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
+            if exports_training(meta) and meta["config"]["pipeline"].get("curation"):
+                # Accepted generation does not imply inclusion in the curated training file.
+                reason = "pending"
+                if (
+                    not live
+                    and db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='curation_results'"
+                    ).fetchone()
+                ):
+                    saved = db.execute(
+                        "SELECT reason FROM curation_results WHERE job_id=?", (job_id,)
+                    ).fetchone()
+                    if saved and saved[0] in (None, "output_length", "output_duplicate"):
+                        reason = saved[0]
+            if exports_training(meta) and not reason:
+                training = training_row(job, result["attempts"][-1]["candidate"])
         # Never forward signed image URLs, even in an accepted training row.
         if training:
             training.pop("images")
@@ -321,6 +349,7 @@ def job_detail(path, job_id):
             "updated_at": row["updated_at"],
             "images": ["://" not in ref for ref in job.sample.images],
             "training": training,
+            **({"curation_reason": reason} if reason else {}),
             "attempts": result.get("attempts", []),
             **rollout_results(result),
             "error": result.get("error"),
@@ -333,16 +362,18 @@ def image_data(path, data, job_id, index):
         if not row:
             raise FileNotFoundError
         job = Job.model_validate_json(row[0])
-    return verified_image(data, job, index)
+    return verified_image(data, job.sample.images, job.image_ids, index)
 
 
-def verified_image(data: Path, job: Job, index: int) -> tuple[bytes, str]:
+def verified_image(
+    data: Path, images: list[str], image_ids: list[str], index: int
+) -> tuple[bytes, str]:
     """Serve only local bytes matching the selected image, even after a file change."""
-    if not 0 <= index < len(job.sample.images):
+    if not 0 <= index < len(images):
         raise FileNotFoundError
-    ref = job.sample.images[index]
+    ref = images[index]
     expected, mime = identify(data, ref)
-    if not mime or expected != job.image_ids[index]:
+    if not mime or expected != image_ids[index]:
         raise FileNotFoundError
     content = (data / ref).read_bytes()
     if sha256(content).hexdigest() != expected:

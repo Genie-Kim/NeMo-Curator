@@ -22,6 +22,11 @@ for extra in ("monitor", os.getenv("VLM_EXTRA")):
     if extra:
         print(*project["optional-dependencies"][extra], sep="\n")
 PYTHON
+# The text stages run on CPU. Avoid pulling a full CUDA toolkit into the monitor.
+if [ "${VLM_EXTRA:-}" = nemo ]; then
+    pip install --timeout 120 --prefix=/install --index-url https://download.pytorch.org/whl/cpu torch
+    export PYTHONPATH=/install/lib/python3.12/site-packages
+fi
 pip install --timeout 120 --prefix=/install -r requirements.txt
 SH
 COPY src/ ./src/

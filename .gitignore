@@ -1,4 +1,5 @@
 .venv/
+.venv-nemo-gpu/
 .uv-cache/
 .pytest_cache/
 .ruff_cache/
@@ -19,3 +20,4 @@ artifacts/
 /web/test-results/
 /src/vlm_curator/monitor/static/
 /.monitor-demo/
+/.curation-scratch/

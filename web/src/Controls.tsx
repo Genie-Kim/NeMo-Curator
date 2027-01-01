@@ -1,3 +1,4 @@
+import { registry } from './registry'
 import { useState, type FormEvent } from 'react'
 import { Play, Square, RotateCw } from 'lucide-react'
 import {
@@ -14,6 +15,7 @@ import {
 import { type Recipe } from './editor-api'
 import { WorkflowSummary } from './WorkflowSummary'
 import { RolloutSummary } from './Rollouts'
+import { CurationSummary } from './Curation'
 import { costHint } from './rollout'
 import { Dialog, Notice, Select } from './ui'
 
@@ -56,7 +58,7 @@ export function Controls({
   const recipe = useData<Recipe>(override ? datasetUrl(id) + '/recipe?version=' + enc(version) : '')
   const config = resume ? run?.config || ds?.config : override ? recipe.data?.settings : ds?.config
   const graph = config?.pipeline.workflow ?? recipe.data?.default_workflow
-  const teachers = graph?.nodes.filter((n) => ['solve', 'caption', 'rewrite'].includes(n.op)) ?? []
+  const teachers = graph?.nodes.filter((n) => registry.nodes[n.op]?.role === 'teacher') ?? []
   const models = new Set(
     teachers.map(
       (n) => n.model?.model || config?.pipeline.node_models?.[n.id]?.model || config?.teacher.model,
@@ -137,11 +139,24 @@ export function Controls({
               </p>
               {ds.backend_issue && <Notice error>{ds.backend_issue}</Notice>}
               {recipe.error && <Notice error>{recipe.error}</Notice>}
+              {(override
+                ? recipe.data?.quality_mode
+                : (run?.config || ds.config).pipeline.quality_mode) === 'experiment' && (
+                <Notice>실험 모드입니다. 검수 기록만 저장하고 학습용 JSONL은 비워 둡니다.</Notice>
+              )}
               <WorkflowSummary
                 graph={graph}
-                reference={ds.config.pipeline.conditioning === 'reference'}
+                reference={
+                  (override
+                    ? recipe.data?.task.conditioning
+                    : (run?.config || ds.config).pipeline.conditioning) === 'reference'
+                }
               />
               <RolloutSummary ranges={config?.pipeline.rollouts} />
+              <CurationSummary
+                settings={config?.pipeline.curation}
+                sft={override ? !!recipe.data?.task.sft : (run?.config || ds.config).pipeline.sft}
+              />
               {!resume && graph && <small>{costHint(graph, config?.pipeline.rollouts)}</small>}
               {resume ? (
                 <Notice>

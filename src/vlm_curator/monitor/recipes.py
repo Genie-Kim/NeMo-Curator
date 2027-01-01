@@ -4,14 +4,14 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..config import Config
 from ..datasets import Dataset
-from ..optimizer.registry import (
+from ..recipe import Prompts, TemplateError
+from ..recipes.versions import (
     Registry,
     StaleActivation,
     apply_settings,
     editable_settings,
     revision,
 )
-from ..recipe import Prompts, TemplateError
 from ..workflow import default_workflow
 from .controller import MAX_WORKERS, ConflictError
 
@@ -74,6 +74,11 @@ def describe(ds: Dataset, version: str | None = None) -> dict:
         "settings": editable_settings(config),
         "default_workflow": default_workflow(pipeline).model_dump(mode="json", exclude_none=True),
         "fields": fields,
+        "quality_mode": pipeline.quality_mode,
+        # Read-only recipe context can differ from the currently active version.
+        "task": pipeline.model_dump(
+            mode="json", include={"backend", "sft", "conditioning", "captions"}
+        ),
         "versions": _history(registry),
     }
 
@@ -91,12 +96,14 @@ def _settings_issue(exc: ValidationError) -> str:
     if issue["type"] in rollout_errors:
         return rollout_errors[issue["type"]]
     messages = {
+        "curation": "배치 정제 엔진, 글자 수 범위, 중복 기준과 배치 크기를 확인하세요.",
         "count": "롤아웃 횟수는 1~64 사이의 정수로 지정하세요.",
         "min_score": "롤아웃 최소 점수는 0~100점으로 지정하세요.",
         "rubrics": (
             "롤아웃 루브릭은 1~8개, 가중치는 1~100 사이의 정수로 지정하세요. "
             "Judge에는 1~4,000자의 지시문, 길이 검사에는 최소 또는 최대 글자 수가 필요합니다."
         ),
+        "filters": "구간별 필수 검사 항목을 확인하세요.",
         "rollouts": "롤아웃은 최대 두 구간까지 지정할 수 있습니다. 시작과 끝 노드를 확인하세요.",
         "workflow": (
             "노드와 연결을 확인하세요. 입력부터 저장까지 각 경로를 순환 없이 연결하고 "

@@ -1,0 +1,16 @@
+# Layer on compose.yaml for a Linux CPU text-curation server.
+# Use a writable local disk for temporary SQLite indexes rather than /tmp's tmpfs.
+services:
+  monitor:
+    build:
+      args:
+        VLM_EXTRA: "${VLM_EXTRA:-nemo}"
+    environment:
+      SQLITE_TMPDIR: /scratch
+      TMPDIR: /scratch
+    volumes:
+      - type: bind
+        source: "${VLM_SCRATCH_DIR:-./.curation-scratch}"
+        target: /scratch
+        bind:
+          create_host_path: false

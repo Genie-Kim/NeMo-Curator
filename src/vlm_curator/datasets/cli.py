@@ -3,26 +3,18 @@
 import argparse
 from pathlib import Path
 
-from ..config import Config
 from ..optimizer.engine import Experiment, SearchSettings
-from ..optimizer.registry import Registry, named_path
 from ..pipeline.runner import run, show_progress, validate
+from ..recipes.snapshots import frozen_settings, revision
+from ..recipes.versions import Registry, named_path
+from ..workflow.compiler import compile_plan
 from .status import status
-from .workspace import Dataset, create
-
-
-def select_profile(config: Config, profile: str | None) -> None:
-    if profile is None:
-        return
-    selected = [p for p in config.pipeline.profiles if p.name == profile]
-    if not selected:
-        raise ValueError(f"Unknown profile: {profile}")
-    config.pipeline.profiles = selected
+from .workspace import Dataset, create, select_profile
 
 
 def register(commands, positive) -> None:
     dataset = commands.add_parser(
-        "dataset", help="manage per-dataset inputs, runs and prompt versions"
+        "dataset", help="manage per-dataset inputs, runs and workflow versions"
     )
     actions = dataset.add_subparsers(dest="action", required=True)
     listing = actions.add_parser("list", help="list workspaces under a directory")
@@ -36,8 +28,19 @@ def register(commands, positive) -> None:
     )
     activate.add_argument("root", type=Path)
     activate.add_argument("version")
-    versions = actions.add_parser("versions", help="list prompt snapshots")
+    versions = actions.add_parser("versions", help="list workflow snapshots")
     versions.add_argument("root", type=Path)
+    snapshot = actions.add_parser(
+        "snapshot", help="freeze a recipe without changing the active version"
+    )
+    snapshot.add_argument("root", type=Path)
+    snapshot.add_argument("--name", required=True, help="unused version name")
+    snapshot.add_argument("--version", default="base", help="source recipe (default: base)")
+    snapshot.add_argument("--note", default="", help="short description of the change")
+    show = actions.add_parser("show", help="print effective recipe settings without credentials")
+    show.add_argument("root", type=Path)
+    show.add_argument("--version", help="default: active version")
+    show.add_argument("--templates", action="store_true", help="include source prompt templates")
     overview = actions.add_parser("status", help="summarize runs, experiments and prompt versions")
     overview.add_argument("root", type=Path)
     check = actions.add_parser(
@@ -49,7 +52,7 @@ def register(commands, positive) -> None:
     )
     for action in (check, generate, optimize):
         action.add_argument("root", type=Path)
-        action.add_argument("--version", help="default: active prompt version")
+        action.add_argument("--version", help="default: active workflow version")
         action.add_argument("--profile", help="restrict to a named language and length profile")
     generate.add_argument("--name", required=True, help="run directory name under runs/")
     generate.add_argument("--limit", type=positive)
@@ -101,7 +104,31 @@ def dispatch(args: argparse.Namespace) -> dict:
         return registry.activate(args.version)
     version = args.version or registry.active
     config, prompts = registry.load(version)
+    if args.action == "show":
+        meta = registry.metadata(version)
+        return {
+            "version": version,
+            "active": registry.active,
+            "snapshot_format": None if version == "base" else meta.get("snapshot_format", 1),
+            "revision": revision(config, prompts),
+            "settings": frozen_settings(config),
+            **({"templates": prompts.source_templates} if args.templates else {}),
+        }
+    if args.action == "snapshot":
+        compile_plan(config.pipeline).require_valid()
+        if len(args.note) > 500:
+            raise ValueError("Version notes cannot exceed 500 characters")
+        metadata = {"source": "manual", "parent": version, "note": args.note.strip()}
+        registry.publish(args.name, prompts, metadata, config=config)
+        return {
+            "version": args.name,
+            "parent": version,
+            "active": registry.active,
+            "revision": revision(config, prompts),
+        }
     select_profile(config, args.profile)
+    if args.action == "check":
+        compile_plan(config.pipeline).require_valid()
     counts = ds.check_splits()
     if args.action == "check":
         SearchSettings.load(ds.optimizer_path)

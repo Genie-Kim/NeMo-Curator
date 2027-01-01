@@ -6,7 +6,7 @@ import type { RolloutResult } from './rollout'
 
 export type Mode = 'node' | 'from' | 'to' | 'all'
 type Selection = Pick<TrialInput, 'run' | 'job_id' | 'sample_id' | 'profile'>
-export type Candidate = { answer?: string; explanation?: string; text?: string }
+type Candidate = { answer?: string; explanation?: string; text?: string }
 export type Output = Candidate & {
   visual?: boolean
   logic?: boolean

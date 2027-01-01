@@ -1,21 +1,6 @@
 dialog.rollout-editor {
   width: min(680px, 95vw);
 }
-.rollout-editor .rollout-toggle {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  font-size: 16px;
-}
-.rollout-toggle input {
-  width: 18px;
-  height: 18px;
-  min-height: 0;
-  margin: 0;
-  accent-color: var(--primary);
-}
 .rollout-editor small {
   font-weight: 450;
   font-size: 13px;
@@ -54,11 +39,6 @@ dialog.rollout-editor {
   color: var(--muted);
   max-height: 10em;
   overflow: auto;
-}
-button.rollout-enabled {
-  background: var(--tint);
-  color: var(--primary);
-  border-color: color-mix(in srgb, var(--primary), var(--line) 70%);
 }
 .rubric {
   border-radius: 12px;
@@ -178,9 +158,6 @@ button.rollout-enabled {
     padding-left: 8px;
     font-size: 13px;
   }
-  .editor-shell .edit-bar > .actions:last-child > .primary {
-    grid-column: 1/-1;
-  }
 }
 .rollout-editor .dialog-footer {
   justify-content: flex-end;
@@ -273,4 +250,21 @@ button.rollout-enabled {
     padding-left: 8px;
     font-size: 13px;
   }
+}
+.rollout-filters summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.rollout-filters .actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.rollout-filters p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 8px 0;
+}
+.rollout-filters label.editor-toggle {
+  font-size: 14px;
+  gap: 6px;
 }

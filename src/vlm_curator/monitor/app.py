@@ -16,7 +16,8 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from ..optimizer.registry import named_path
+from ..recipes.versions import named_path
+from ..workflow.registry import catalog as node_catalog
 from . import queries, recipes, trials
 from .catalog import Catalog
 from .controller import MAX_WORKERS, ConflictError, Controller
@@ -170,6 +171,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
                 q.get("kind", ""),
                 number(request, "offset", 0),
                 number(request, "limit", 25, 1, 100),
+                version=q.get("version"),
             )
         )
 
@@ -224,6 +226,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
     routes = [
         Route("/healthz", lambda request: PlainTextResponse("ok")),
         Route("/api/overview", overview),
+        Route("/api/registry", lambda request: JSONResponse(node_catalog())),
         Route(DATASET, detail),
         Route(DATASET + "/start", control, methods=["POST"]),
         Route(DATASET + "/stop", control, methods=["POST"]),

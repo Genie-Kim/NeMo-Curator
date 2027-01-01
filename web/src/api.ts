@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Rollout, RolloutResult } from './rollout'
+import { registry } from './registry'
 
 export type WorkflowNode = {
   id: string
@@ -13,13 +14,34 @@ export type Workflow = {
   nodes: WorkflowNode[]
   edges: { source: string; target: string }[]
 }
+export type BatchCuration = {
+  engine: 'local' | 'nemo'
+  batch_size: number
+  min_input_chars: number
+  max_input_chars?: number | null
+  min_output_chars: number
+  max_output_chars?: number | null
+  dedup_input: 'exact' | 'whitespace'
+  dedup_output: 'off' | 'context' | 'text'
+  shard_rows: number
+}
+type CurationCounts = {
+  input_filtered: number
+  input_duplicates: number
+  output_filtered: number
+  output_duplicates: number
+  exported: number
+  shards: number
+}
 export type Config = {
   pipeline: {
+    curation?: BatchCuration | null
     workflow?: Workflow | null
     rollouts?: Rollout[]
     node_models?: Record<string, Model>
     backend: string
     conditioning?: string
+    quality_mode?: string
     blind_retry?: boolean
     workers: number
     sft: boolean
@@ -32,13 +54,32 @@ export type Config = {
   judge: Model
 }
 export type Model = { model: string; temperature?: number; max_tokens?: number; effort?: string }
-export type Counts = {
+type Counts = {
   active: number
   pending: number
   accepted: number
   rejected: number
   failed: number
 }
+type MeterField = 'input_tokens' | 'output_tokens' | 'total_tokens' | 'cost_usd'
+export type ModelCall = Record<MeterField, number | null> & {
+  elapsed_ms: number
+  failed: boolean
+}
+export type MeterTotals = Omit<ModelCall, 'failed'> & {
+  calls: number
+  errors: number
+  reported: Record<MeterField, number>
+}
+type Usage =
+  | { tracked: false }
+  | {
+      tracked: true
+      partial_history: boolean
+      totals: MeterTotals
+      by_node: Record<string, MeterTotals>
+      cost_per_accepted_usd: number | null
+    }
 export type Run = {
   name: string
   state: string
@@ -56,6 +97,8 @@ export type Run = {
   rows: number
   jobs: Record<string, number>
   history: boolean
+  usage?: Usage
+  curation?: CurationCounts | null
   started_at?: number
   updated_at?: number
   backend?: string
@@ -79,12 +122,15 @@ export type Dataset = {
 }
 export type Overview = { datasets: Dataset[]; read_only: boolean; demo: boolean }
 export type Detail = Dataset & { run: Run | null; templates?: Record<string, string> }
-export type Activity = {
+type Activity = {
   id: number
   ts: number
   job_id: number | null
   stage: string
   attempt: number
+  range_id?: string
+  draw_index?: number
+  calls?: ModelCall[]
   sample_id?: string
   kind?: string
 }
@@ -140,6 +186,7 @@ export type Attempt = {
 export type JobDetail = Job &
   RolloutResult & {
     images: boolean[]
+    curation_reason?: 'output_length' | 'output_duplicate' | 'pending' | null
     attempts: Attempt[]
     error?: string
     training?: { text?: string; messages?: [{ content: { text?: string }[] }, { content: string }] }
@@ -172,7 +219,7 @@ export const framework = (key?: string) =>
     curator: 'NeMo Curator',
     designer: 'Data Designer',
   })[key || ''] || '—'
-export const titles: Record<string, string> = {
+const titles: Record<string, string> = {
   idle: '실행 전',
   starting: '준비 중',
   running: '생성 중',
@@ -182,7 +229,6 @@ export const titles: Record<string, string> = {
   error: '오류',
   started: '생성 시작',
   resumed: '생성 재개',
-  exporting: '결과 저장',
   loading: '이미지 로드',
   active: '처리 중',
   pending: '대기',
@@ -190,13 +236,6 @@ export const titles: Record<string, string> = {
   rejected: '반려',
   failed: '실패',
   check: '규칙 검사',
-  'check-solve': '풀이 규칙 검사',
-  'check-caption': '캡션 규칙 검사',
-  solve: '풀이 생성',
-  caption: '캡션 생성',
-  judge_solution: '풀이 검수',
-  judge_caption: '캡션 검수',
-  judge_conditions: '조건 검수',
   rollout: '롤아웃 시작',
   score_rollout: '롤아웃 채점',
   below_threshold: '최소 점수 미달',
@@ -213,9 +252,11 @@ export const titles: Record<string, string> = {
   judge_rejected: '모델 검수 반려',
   not_standalone: '독립성 부족',
 }
-export const kindName = (k: string) => (k === 'caption' ? '캡션' : titles[k] || k)
+export const kindName = (k: string) => (k === 'caption' ? '캡션' : label(k))
 export const label = (k: string) =>
-  titles[k] || k.replace(/^rewrite-/, '다듬기 ').replace(/^review-/, '추가 검수 ')
+  titles[k] ||
+  registry.nodes[k]?.title ||
+  k.replace(/^rewrite-/, '다듬기 ').replace(/^review-/, '추가 검수 ')
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(path, {
     signal,

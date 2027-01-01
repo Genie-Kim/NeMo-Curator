@@ -1,3 +1,4 @@
+import { registry } from './registry'
 import { useId, useState } from 'react'
 import { Layers3, Plus, Trash2 } from 'lucide-react'
 import { Dialog, Select } from './ui'
@@ -5,7 +6,15 @@ import { NumberField } from './node/fields'
 import { branches, branchName, path, stageTitle, workflowError } from './workflow'
 import type { Draft } from './editor-api'
 import type { Workflow } from './api'
-import { costHint, rolloutIssue, outputKind, rangePath, type Rollout, type Rubric } from './rollout'
+import {
+  costHint,
+  judgeCount,
+  rolloutIssue,
+  outputKind,
+  rangePath,
+  type Rollout,
+  type Rubric,
+} from './rollout'
 
 function rubric(kind: Rubric['kind'], weight = 1): Rubric {
   if (kind === 'length') return { kind, weight, min_chars: 30, max_chars: 250 }
@@ -43,13 +52,16 @@ function RubricEditor({
             value={rule.kind}
             onChange={(e) => update(rubric(e.target.value as Rubric['kind'], rule.weight))}
           >
-            <option value="judge">LLM Judge</option>
-            <option value="answer" disabled={target !== 'solve'}>
-              정답 일치 · SFT
-            </option>
-            <option value="length" disabled={!target || target === 'decision'}>
-              글자 수
-            </option>
+            {Object.entries(registry.rubrics).map(([id, spec]) => (
+              <option
+                key={id}
+                value={id}
+                disabled={target ? !spec.outputs.includes(target) : !spec.calls_model}
+              >
+                {spec.title}
+                {id === 'answer' ? ' · SFT' : ''}
+              </option>
+            ))}
           </Select>
         </label>
         <label>
@@ -220,6 +232,34 @@ function RangeEditor({
           change={(min_score) => change({ ...spec, min_score })}
         />
       </div>
+      <details className="rollout-filters">
+        <summary>
+          채점 전 필수 검사 · {spec.filters == null ? '기본값' : spec.filters.length + '개'}
+        </summary>
+        <p>통과한 후보만 순위를 매깁니다. 여기서 해제해도 최종 규칙 검사는 유지됩니다.</p>
+        <div className="actions">
+          {Object.entries(registry.filters).map(([id, title]) => {
+            const selected = spec.filters ?? Object.keys(registry.filters)
+            return (
+              <label className="editor-toggle" key={id}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(id)}
+                  onChange={(e) =>
+                    change({
+                      ...spec,
+                      filters: e.target.checked
+                        ? [...selected, id]
+                        : selected.filter((f) => f !== id),
+                    })
+                  }
+                />
+                {title}
+              </label>
+            )
+          })}
+        </div>
+      </details>
       <h3>
         출력 채점 루브릭 <small>{rubrics.length} / 8</small>
       </h3>
@@ -267,10 +307,11 @@ export function RolloutEditor({
   const graph = workflow!
   const [enabled, toggle] = useState(!!rollouts?.length)
   const [ranges, set] = useState<Rollout[]>(() => (rollouts?.length ? rollouts : [newRange()]))
-  const issue = enabled ? workflowError(graph) || rolloutIssue(graph, ranges) : ''
+  const graphIssue = workflowError(graph)
+  const issue = enabled ? graphIssue || rolloutIssue(graph, ranges) : ''
   const form = useId()
-  const estimate = !issue && !workflowError(graph) && costHint(graph, enabled ? ranges : [])
-  const judge = ranges.some((r) => r.rubrics.some((c) => c.kind === 'judge'))
+  const estimate = !issue && !graphIssue && costHint(graph, enabled ? ranges : [])
+  const judge = ranges.some(judgeCount)
   return (
     <Dialog
       className="rollout-editor"
@@ -306,7 +347,7 @@ export function RolloutEditor({
           if (!issue) apply(enabled ? ranges : [])
         }}
       >
-        <label className="rollout-toggle">
+        <label className="editor-toggle">
           <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
           롤아웃 사용
         </label>
@@ -344,7 +385,7 @@ export function RolloutEditor({
             ))}
             <button
               type="button"
-              disabled={ranges.length >= 2}
+              disabled={ranges.length >= registry.max_ranges}
               onClick={() => set([...ranges, newRange()])}
             >
               <Plus size={16} />

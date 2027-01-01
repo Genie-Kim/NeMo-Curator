@@ -18,10 +18,11 @@ from ..pipeline.manifest import digest
 from ..pipeline.runner import open_backend
 from ..pipeline.store import encode
 from ..recipe import Prompts
-from .registry import Registry, named_path
+from ..recipes.versions import Registry, named_path
+from ..workflow.registry import Task
 from .search import Candidate, Proposer, improves, search
 from .strategies import propose
-from .trials import Meter, Target, TrialSet, for_target, judge_hash, snapshot
+from .trials import Meter, TrialSet, for_target, judge_hash, snapshot
 
 
 class SearchSettings(BaseModel):
@@ -39,7 +40,7 @@ class SearchSettings(BaseModel):
         return cls.model_validate(values | {k: v for k, v in overrides.items() if v is not None})
 
 
-def _scope(config: Config, target: Target) -> str:
+def _scope(config: Config, target: Task) -> str:
     profiles = config.pipeline.profiles
     if len(profiles) != 1:
         return "Respect the language and length requested for each task."
@@ -51,7 +52,7 @@ def _scope(config: Config, target: Target) -> str:
     return scope
 
 
-def _variant(base: Prompts, target: Target, key: str, instruction: str) -> Prompts:
+def _variant(base: Prompts, target: Task, key: str, instruction: str) -> Prompts:
     result = deepcopy(base)
     guidance = deepcopy(base.guidance)
     guidance.setdefault(target, {})[key] = instruction
@@ -63,7 +64,7 @@ class Experiment:
     def __init__(
         self,
         dataset: Dataset,
-        target: Target,
+        target: Task,
         settings: SearchSettings,
         *,
         profile: str | None = None,
@@ -73,9 +74,9 @@ class Experiment:
         self.registry = Registry(dataset)
         self.parent = version or self.registry.active
         config, self.base = self.registry.load(self.parent)
-        # A manual recipe pins the whole configuration, including profiles outside
-        # this trial. Legacy prompt-only lineages continue to follow pipeline.toml.
-        self.snapshot_config = config if "settings" in self.registry.metadata(self.parent) else None
+        # Freeze the actual production recipe, including profiles and rollout
+        # sections excluded from a trial, even when starting from base or V1.
+        self.snapshot_config = config
         self.config = for_target(config, target, profile)
         self.target = target
         self.key = profile or "*"

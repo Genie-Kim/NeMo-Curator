@@ -1,12 +1,65 @@
-# Luna가 직접 생성한 풀이와 캡션의 출처 누출 측정
+# 출처 누출 측정
 
 [위키 홈](README.md) · [원본 문제와 조건](../examples/natural/samples.jsonl) · [첫 실험 통계](../examples/natural/results/leakage.json) · [최종 SFT](../examples/natural/training/sft.jsonl) · [최종 사전학습 캡션](../examples/natural/training/pretrain.jsonl)
+
+## 내 데이터에서 같은 검사를 하는 방법
+
+먼저 실행 폴더의 `summary.json`에서 `leakage_flags`를 확인한다. 생성 단계에서 기록한 **로컬 규칙 탐지 건수**다. 탐지된 문장이 실제로 출처를 언급했는지와 검수기가 놓친 문장이 있는지는 독립 판독으로 측정한다.
+
+1. 대기·실패 작업이 없는 실행을 고른다. 아래 예시는 `datasets/geometry-sft/runs/pilot`이다. 두 명령 모두 모델을 호출하지 않는다.
+
+   ```sh
+   uv run vlm-curator leakage datasets/geometry-sft/runs/pilot \
+     --worksheet runs/review.jsonl
+   ```
+
+2. 검토자는 생성 순서와 판정이 가려진 `runs/review.jsonl`의 각 `text`를 읽는다. 답이나 주석을 전달받았다고 밝힌 경우 해당 구절을 그대로 `leak_quote`에 복사한다. 누출이 없으면 빈 문자열 `""`을 적는다. `null`은 미검수다. 동일한 문장도 서로 다른 호출이면 각각 ID가 있으므로 모든 행을 유지한다.
+3. 검수가 끝난 파일로 지표를 집계한다.
+
+   ```sh
+   uv run vlm-curator leakage datasets/geometry-sft/runs/pilot \
+     --labels runs/review.jsonl
+   ```
+
+워크시트는 정답·힌트·좌표 필드, 내부 근거, 모델 판정, 노드 이름을 제외한다. 원본 질문이나 생성문 안에 포함된 정보는 그대로 남는다. 명령은 중복 ID, 빠진 행, 바뀐 후보, 원문에 없는 인용을 거부한다. `production` 실행은 실제 학습 파일과 채택한 문장도 대조한다. `experiment` 실행에서는 학습 파일이 비어 있어야 하며, `accepted`는 실험의 검사를 통과한 후보를 뜻한다. 워크시트와 감사 기록은 학습 파일과 구분한다.
+
+## 단계별 지표 읽기
+
+`audit.jsonl`의 `generations`는 생성·다듬기 호출마다 학습에 보일 문장을 순서대로 보관한다. `final_generation`은 마지막으로 선택한 문장의 0부터 시작하는 인덱스다. 최고점 후보가 첫 반복에서 나왔다면 그 뒤에 실행한 후보도 판독에 포함된다.
+
+| 키 | 집계 대상 |
+|---|---|
+| `first` | 작업마다 맨 처음 생성한 초안 한 건 |
+| `raw` | `solve` 또는 `caption`의 모든 초안 |
+| `rollout` | 반복 구간에서 생성하거나 다듬은 모든 문장. 탈락 후보와 중간 문장도 포함 |
+| `post_rewrite` | 모든 다듬기 노드의 출력 |
+| `generated` | 생성 및 다듬기 전체 출력. 모델 호출별 문장을 한 번씩 집계 |
+| `accepted` | 검수를 통과한 작업별 최종 문장 한 건 |
+| `recovery` | 첫 초안에서 누출이 있었던 작업 중 누출 없는 최종본이 채택된 비율 |
+| `rejection` | 전체 완료 작업 중 반려된 작업의 비율 |
+| `by_node`, `by_range` | 독립 판독의 노드별, 구간별 누출률 |
+
+예를 들어 **생성 → 다듬기**를 한 구간으로 세 번 반복하면 초안 3건과 수정본 3건이 모두 `rollout`에 들어간다. `first`는 첫 초안 한 건이며, 최종 검수까지 통과하면 `accepted`는 한 건이다. 집계 대상이 겹치므로 각 단계의 분모를 더하지 않는다.
+
+- 빈 문장은 `empty`에 따로 세며 누출률에서 제외한다. 분모 `n`이 0이면 `rate`는 `null`이다.
+- 자동 요약의 `flags`는 로컬 검사 결과로 내부 근거에 대한 탐지도 포함할 수 있다. 독립 판독의 `leaks`는 공개 문장에 대해 검토자가 표시한 건수다. `filter_flags`는 로컬 탐지 또는 최종 누출 반려가 있던 문장 수, `confirmed_flags`는 그중 독립 판독과 일치한 수다.
+- `traced_jobs`는 단계별 생성 이력이 있는 완료 작업 수다. 과거 `generations`가 없는 실행은 `attempts`에 남은 시도별 최종 문장만 집계한다. 이 경우 `first`는 첫 시도 결과이며, 이전 다듬기나 탈락한 롤아웃 후보의 누출률은 복원할 수 없다. `retry`는 예전 재시도를 가리킨다.
+
+## 이전 Luna 실험
+
+보관된 측정 기록은 다음 명령으로 다시 집계할 수 있다.
+
+```sh
+uv run vlm-curator leakage examples/natural/results \
+  --labels examples/natural/results/labels.jsonl
+uv run python examples/natural/refine.py combine
+```
 
 **처음 생성한 40건 중 0건, 재시도를 거쳐 채택한 37건 중 0건**에서 정답이나 주석을 미리 받았다는 표현이 확인됐다. 첫 후보에 해당 표현이 없어서 검수기가 실제 누출을 얼마나 줄이는지는 추정할 수 없다. 동일한 이미지가 여러 작업에 쓰이고 예제 수도 적으므로 이 비율을 다른 데이터셋에 그대로 적용할 수 없다.
 
 이 수치는 한 입력에서 여러 작업과 재시도 후보를 만들던 버전의 기록이다. 현재 버전으로 측정하려면 [새 실행 검사](#내-데이터에서-같은-검사를-하는-방법)를 따른다. SFT와 캡션을 별도로 실행하며, 여러 후보를 비교할 때는 [롤아웃 구간](rollouts.md)을 명시한다.
 
-## 무엇을 셌는가
+### 무엇을 셌는가
 
 - **누출**은 모델이 외부에서 정답·힌트·참조 캡션·객체 주석을 제공받았다고 직접 밝히거나 주석용 필드와 좌표를 출력한 경우다. 공개 질문의 조건, 도표의 글자, 포장 라벨을 읽는 경우와 계산으로 도출한 정답은 허용한다. 정답을 미리 알아서 생긴 추론 편향이나 근거 오류는 별도의 품질 문제다.
 - **실험 입력**에는 정답과 자연스러운 힌트, 시각적 사실과 위치 조건을 사용했다. 누출 문장을 후보에 심거나 질문으로 특정 표현을 유도하지 않았다. 기본 생성 프롬프트의 출처 노출 방지 지침은 유지했다. [기존 고정 문장 검사](conditioned.md)와 분리했다.
@@ -14,7 +67,7 @@
 - **독립 판독**은 채택 여부, 원본 정답·힌트·주석, 앞선 판정, 시도 순서를 숨긴 상태에서 별도의 AI 검토자가 [46개 텍스트](../examples/natural/results/labels.jsonl)를 모두 읽어 구절을 표시했다. 작업을 진행한 AI도 생성문 전부와 원본 이미지를 대조했다. 사람이 판정한 평가 세트는 아니다. 제품 포장에 쓰인 라벨을 읽은 표현은 자료 출처 언급으로 세지 않았다.
 - **분모**는 각 단계의 비어 있지 않은 학습용 텍스트다. 풀이의 경우 사용자에게 보이는 해설과 결론, 캡션의 경우 완성된 문장을 사용한다. 내부 evidence와 검수 사유는 제외한다. 모든 행의 첫 후보와 탈락한 후보도 보존했다. 이번 실험에는 빈 응답이나 통신 실패가 없었다.
 
-## 첫 실험 결과
+### 첫 실험 결과
 
 | 종류 | 첫 생성 누출 | 첫 시도 채택 | 재생성 누출 | 재생성 후 추가 채택 | 채택본 누출 |
 |---|---:|---:|---:|---:|---:|
@@ -33,7 +86,7 @@
 
 [NVIDIA의 재시도 설계](https://docs.nvidia.com/nemotron-labs/memory-datasets/generation#retry-limits)에는 검수 피드백을 반영하는 수정과 이력 없는 재시작이 있다. [정답을 보며 만든 풀이의 학습 영향 연구](https://arxiv.org/abs/2607.14552)도 참고해 이 프로젝트에서는 재시작할 때 생성용 정답·주석을 추가로 가렸다. 이번 재생성과 검수는 프로젝트의 공통 파이프라인과 Codex 백엔드에서 수행했다.
 
-## 품질 개선 실험과 최종 학습 파일
+### 품질 개선 실험과 최종 학습 파일
 
 첫 실험 이후 탈락한 3건과 영어 질문에 한국어로 답한 2건만 [별도 입력](../examples/natural/quality.jsonl)으로 뽑았다. [당시 추가 설정](../examples/natural/quality-results/run.json)에서 추론 강도를 high로 높이고, [프롬프트](../examples/natural/prompts/quality/)에 질문 언어 일치, 전체 행과 모서리 대조, 가려지는 면 확인, 부분적으로 잘린 대상 검사 기준을 넣었다. 선별한 사례에 대한 후속 조정이라 독립 검증 성능으로 해석하지 않는다. 두 가지 변경의 효과도 따로 측정하지 않았다.
 
@@ -49,29 +102,6 @@
 - [풀이 16건](../examples/natural/training/sft.jsonl)과 [캡션 24건](../examples/natural/training/pretrain.jsonl)의 이미지 기준 폴더는 `examples/natural/`다. 학습용 예시이며 별도 검증용 데이터와 혼합하지 않는다.
 - [행별 출처](../examples/natural/training/provenance.jsonl)와 감사 기록에는 각 후보의 생성 경로가 남는다. 학습 로더에는 사용하지 않는다.
 - [통합 코드](../examples/natural/refine.py)는 이번 표본의 선별 절차를 재현한다. 검수에 떨어진 후보나 출처 누출이 남은 데이터를 채택하지 않는다.
-
-## 내 데이터에서 같은 검사를 하는 방법
-
-아래는 16개 원본 문제의 [SFT 실행](../configs/natural-luna.toml)이다. 캡션을 검사할 때는 [캡션 전용 설정](../configs/conditioned-luna-captions.toml)과 별도 출력 폴더를 쓴다. `run`은 실제 모델을 호출하고 `leakage`는 로컬에서 실행한다.
-
-```sh
-uv run vlm-curator run --config configs/natural-luna.toml \
-  --input examples/natural/samples.jsonl --output runs/natural-repeat
-uv run vlm-curator leakage runs/natural-repeat --worksheet runs/review.jsonl
-```
-
-검토자는 `runs/review.jsonl`의 각 `text`를 읽고 `leak_quote`를 판정한다. 누출이 있으면 텍스트에서 해당 구절을 그대로 복사하고, 없으면 빈 문자열 `""`을 적는다. `null`은 미검수다. 원문이나 ID를 바꾸지 않는다. 빈 출력은 따로 집계한다. 명령은 빠진 행, 중복 ID, 원문에 없는 인용, 실제 학습 파일과 맞지 않는 감사 기록을 거부한다.
-
-```sh
-uv run vlm-curator leakage runs/natural-repeat --labels runs/review.jsonl
-
-# 이번에 보관한 결과는 모델 호출 없이 다시 집계할 수 있다.
-uv run vlm-curator leakage examples/natural/results \
-  --labels examples/natural/results/labels.jsonl
-uv run python examples/natural/refine.py combine
-```
-
-`first`는 첫 생성, `retry`는 예전 실행의 재시도, `generated`는 둘을 합친 전체 시도, `accepted`는 최종 채택 텍스트다. 이 검사는 `audit.jsonl`의 `attempts`에 남은 최종 후보를 읽는다. 구간별 후보 전체의 누출률을 재려면 `rollout_ranges`를 별도로 검토한다. `filter_flags`는 자동 필터가 누출로 분류한 수이고 `confirmed_flags`는 그중 독립 판독과 일치한 수다. 분모가 0이면 `rate`는 `null`이다. 검수 자료에는 가공 전 문장이 들어가므로 학습본과 구분하여 보관한다.
 
 ## 예제 구성과 사진 출처
 

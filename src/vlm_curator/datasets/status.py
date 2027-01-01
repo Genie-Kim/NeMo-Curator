@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from ..optimizer.registry import Registry
+from ..recipes.versions import Registry
 from .workspace import Dataset
 
 
@@ -20,6 +20,7 @@ def status(ds: Dataset) -> dict:
             "version": info.get("prompt_version"),
             "prompt_sha256": info.get("prompt_sha256"),
             "counts": summary.get("counts"),
+            **({"curation": summary["curation"]} if "curation" in summary else {}),
         }
 
     experiments = {}

@@ -2,33 +2,19 @@
 
 import re
 from itertools import pairwise
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated
 
 from pydantic import Field, model_validator
 
-from .model_settings import CodexModel, OpenAIModel, Settings
+from ..model_settings import CodexModel, OpenAIModel, Settings
 
 if TYPE_CHECKING:
-    from .config import PipelineSettings
+    from ..config import PipelineSettings
 
-Operation = Literal[
-    "loading",
-    "exporting",
-    "solve",
-    "caption",
-    "check-solve",
-    "check-caption",
-    "judge_solution",
-    "judge_caption",
-    "judge_conditions",
-    "rewrite",
-    "review",
-]
+from .registry import GENERATORS, MAX_NODES, NODES
+
+Operation = str
 Coordinate = Annotated[float, Field(ge=-100_000, le=100_000)]
-_STEPS = {
-    "solve": {"check-solve", "judge_solution", "rewrite", "review"},
-    "caption": {"check-caption", "judge_caption", "judge_conditions", "rewrite", "review"},
-}
 _ANCHORS = {"loading", "exporting"}
 # Keep initial spacing consistent with the editor's automatic layout.
 _COLUMN_WIDTH = 230
@@ -44,7 +30,9 @@ class WorkflowNode(Settings):
 
     @model_validator(mode="after")
     def check_identity(self):
-        if self.op in {"rewrite", "review"}:
+        if self.op not in NODES:
+            raise ValueError("Unknown workflow operation")
+        if NODES[self.op].repeated:
             if not re.fullmatch(rf"{self.op}-[1-9][0-9]{{0,8}}", self.id) or not self.prompt:
                 raise ValueError("Custom nodes require a numbered ID and an instruction")
         elif self.id != self.op or self.model is not None or self.prompt is not None:
@@ -60,7 +48,7 @@ class WorkflowEdge(Settings):
 class RecordedWorkflow(Settings):
     """Read-only graph for audit and comparison, including historical multi-path runs."""
 
-    nodes: list[WorkflowNode] = Field(min_length=3, max_length=32)
+    nodes: list[WorkflowNode] = Field(min_length=3, max_length=MAX_NODES)
     edges: list[WorkflowEdge] = Field(min_length=2, max_length=32)
 
     @model_validator(mode="after")
@@ -81,7 +69,7 @@ class RecordedWorkflow(Settings):
             if edge.source == "exporting" or edge.target == "loading":
                 raise ValueError("Invalid connection to input or output")
             if edge.source == "loading":
-                if edge.target not in _STEPS:
+                if edge.target not in GENERATORS:
                     raise ValueError("Each workflow path must start with a generator")
                 starts.append(edge.target)
             elif edge.source in following:
@@ -97,7 +85,8 @@ class RecordedWorkflow(Settings):
             while current != "exporting":
                 if current in visited:
                     raise ValueError("Workflow contains a cycle, duplicate or shared node")
-                if path and nodes[current].op not in _STEPS[start]:
+                spec = NODES[nodes[current].op]
+                if path and (spec.kind == "generate" or start not in spec.tasks):
                     raise ValueError("Node is not compatible with this generation task")
                 visited.add(current)
                 path.append(nodes[current])
@@ -167,3 +156,29 @@ def default_workflow(settings: "PipelineSettings") -> Workflow:
 
 def resolve_workflow(settings: "PipelineSettings") -> Workflow:
     return settings.workflow or default_workflow(settings)
+
+
+def steps_workflow(steps: list) -> Workflow:
+    """Expand the concise TOML form. Layout is optional in the CLI path."""
+    if not isinstance(steps, list) or not steps or len(steps) > MAX_NODES - 2:
+        raise ValueError("steps must be a nonempty list of up to 30 operations")
+    nodes = [WorkflowNode(id="loading", op="loading", x=0, y=0)]
+    for i, item in enumerate(steps, 1):
+        values = {"op": item} if isinstance(item, str) else item
+        if not isinstance(values, dict) or not isinstance(values.get("op"), str):
+            raise ValueError("Each step must be an operation or a table with op")
+        op = values["op"]
+        if op not in NODES or op in _ANCHORS:
+            raise ValueError("Unknown step or explicit loading/exporting in steps")
+        defaults = dict(id=op, x=i * _COLUMN_WIDTH, y=0)
+        if NODES[op].repeated:
+            ids = {n.id for n in nodes}
+            defaults["id"] = next(
+                f"{op}-{n}" for n in range(1, MAX_NODES) if f"{op}-{n}" not in ids
+            )
+            defaults["prompt"] = NODES[op].instruction
+        nodes.append(WorkflowNode.model_validate(defaults | values))
+    nodes.append(WorkflowNode(id="exporting", op="exporting", x=len(nodes) * _COLUMN_WIDTH, y=0))
+    return Workflow(
+        nodes=nodes, edges=[WorkflowEdge(source=a.id, target=b.id) for a, b in pairwise(nodes)]
+    )

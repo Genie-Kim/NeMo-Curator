@@ -13,6 +13,9 @@
 | `pipeline.backend` | `openai`는 OpenAI 호환 HTTP 요청, `designer`와 `curator`는 [NVIDIA SDK](nvidia.md), `codex`는 [로그인된 Codex CLI](codex-luna.md) |
 | `pipeline.node_models` | [노드별 모델 설정](editor.md#모델과-출력-설정). 지정하지 않은 단계는 `teacher` 또는 `judge` 설정 사용 |
 | `pipeline.conditioning` | 기본 `blind`. 정답·힌트와 캡션 필수 요소를 사용하려면 [`reference`](conditioned.md) |
+| `pipeline.steps` | 노드 실행 순서를 배열로 작성한다. `workflow`와 동시 사용 불가. [CLI 구성 예시](cli.md) |
+| `pipeline.quality_mode` | 기본 `production`은 마지막 후보 검수가 필요하다. `experiment`는 감사 기록만 남기며 학습 파일은 항상 비어 있다. |
+| `pipeline.curation` | [대량 데이터 정제와 중복 제거](curation.md). 선택한 경우 체크포인트 형식 7을 사용한다. |
 | `pipeline.workers` | 동시 작업 상한. 기본 10, CLI의 `--workers`가 우선 |
 | `pipeline.rollouts` | 입력과 출력 포트가 지정된 구간을 최대 두 개까지 반복한다. 각 구간의 최고점 결과 하나만 다음 단계에 전달한다. [루브릭과 설정 예제](rollouts.md) |
 | `pipeline.profiles`, `profile_mode`, `profile_seed` | 등록한 [언어·분량·추론 강도](profiles.md) 중 샘플당 한 프로필을 배정 |
@@ -79,6 +82,8 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
 
 프로필 검사는 로컬에서 수행한다. 반려된 샘플은 추가 생성 없이 종료한다. HTTP 백엔드의 `retries`는 전송 오류나 구조화 응답 오류가 발생한 요청에만 적용한다. 백엔드의 재시도도 끄려면 생성·검수 서버 양쪽에 `retries = 0`을 지정한다.
 
+노드별 실제 호출, 소요 시간과 제공된 비용은 [usage](usage.md)로 확인한다. `summary.json`의 `leakage_flags`와 [독립 검수 결과](natural.md)는 구분한다.
+
 ## 중단과 재개
 
 ```sh
@@ -88,6 +93,7 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
 
 - 작업이 끝날 때마다 `state.sqlite3`에 커밋한다. 첫 Ctrl+C에서는 추가 작업을 멈추고 이미 시작한 요청이 끝나기를 기다린다. 긴 타임아웃이나 재시도가 있으면 종료에 시간이 걸릴 수 있다.
 - `--resume`은 `pending`과 `failed`만 **작업 시작부터** 재처리한다. 검수 중 실패한 후보도 다시 생성될 수 있다. `accepted`와 `rejected`는 다시 호출하지 않는다. JSONL은 체크포인트에서 다시 만들므로 결과가 누적 중복되지 않는다.
+- 롤아웃 후보 필터가 추가되면서 구간이 있는 실행의 체크포인트 형식이 6으로 변경됐다. 이전 형식의 롤아웃은 기록을 보존하고 새 이름으로 실행한다.
 - 이전 버전의 캡션 체크포인트는 이미지별로 작업을 나눴을 수 있어 새 실행에서 재사용할 수 없다. 기존 기록은 조회용으로 보관하고 새 실행 이름을 지정한다. 혼합 데이터셋은 [종류별로 분리](datasets.md#기존-설정-이전하기)한다.
 - 입력 순서·원본 이미지·제한 범위·프롬프트·모델·생성 조건이 바뀌면 다른 폴더를 사용한다. 같은 실행에서는 작업자 수, 연속 실패 한도, 타임아웃, 재시도 수, 키 환경 변수 이름을 조정할 수 있다.
 - 출력 폴더마다 동시에 한 프로세스만 쓴다. 실행 중에는 SQLite가 최신 상태다. JSONL과 통계는 종료 또는 정상적인 중단 처리 중에 내보낸다. 준비 단계에서 강제 종료돼 체크포인트가 없으면 새 폴더로 시작한다.

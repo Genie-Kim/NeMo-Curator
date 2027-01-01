@@ -1,6 +1,7 @@
 import { ChevronRight, Trophy } from 'lucide-react'
 import { label } from './api'
-import { rubricName, type Rollout, type RolloutResult, type RangeResult } from './rollout'
+import { judgeCount, type Rollout, type RolloutResult, type RangeResult } from './rollout'
+import { registry } from './registry'
 import './rollout.css'
 
 const points = (n: number) => n.toLocaleString('ko', { maximumFractionDigits: 4 }) + '점'
@@ -21,7 +22,7 @@ export function RolloutSummary({
   return ranges?.map((spec) => <RangeSummary key={spec.input} spec={spec} expanded={expanded} />)
 }
 function RangeSummary({ spec, expanded }: { spec: Rollout; expanded: boolean }) {
-  const judges = spec.rubrics.filter((r) => r.kind === 'judge').length
+  const judges = judgeCount(spec)
   return (
     <details className="rollout-summary" open={expanded}>
       <summary>
@@ -35,7 +36,7 @@ function RangeSummary({ spec, expanded }: { spec: Rollout; expanded: boolean }) 
       {spec.rubrics.map((r, i) => (
         <div key={i}>
           <b>
-            {i + 1}. {rubricName[r.kind]}
+            {i + 1}. {registry.rubrics[r.kind]?.title}
             {r.kind === 'answer' && ' · SFT'}
           </b>{' '}
           · 가중치 {r.weight}
@@ -93,7 +94,7 @@ function RolloutRanking({ range }: { range: RangeResult }) {
                 {r.scores.map((s) => (
                   <div className="between" key={s.index}>
                     <span>
-                      {s.index}. {rubricName[s.kind]} · 가중치 {s.weight}
+                      {s.index}. {registry.rubrics[s.kind]?.title} · 가중치 {s.weight}
                     </span>
                     <b>{points(s.score)}</b>
                   </div>

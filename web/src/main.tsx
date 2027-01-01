@@ -1,3 +1,4 @@
+import { installRegistry, type Registry } from './registry'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -12,7 +13,7 @@ import {
   Server,
   Menu,
 } from 'lucide-react'
-import { busy, pageUrl, type Overview, useData, date } from './api'
+import { api, busy, pageUrl, type Overview, useData, date } from './api'
 import { Mark, Glyph, Dialog, Notice, Wait } from './ui'
 import { Dashboard } from './Dashboard'
 import { Workspace } from './Workspace'
@@ -256,4 +257,17 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+async function start() {
+  try {
+    installRegistry(await api<Registry>('/api/registry'))
+    root.render(<App />)
+  } catch {
+    root.render(
+      <Notice error>
+        노드 목록을 불러오지 못했습니다. <button onClick={start}>다시 시도</button>
+      </Notice>,
+    )
+  }
+}
+void start()

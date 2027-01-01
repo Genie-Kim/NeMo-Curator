@@ -1,14 +1,6 @@
 import type { Attempt, Config, Workflow } from './api'
 import type { RolloutResult } from './rollout'
-
-export type ModelRole = 'teacher' | 'judge'
-export const modelRoles = new Map<string, ModelRole>([
-  ['solve', 'teacher'],
-  ['caption', 'teacher'],
-  ['judge_solution', 'judge'],
-  ['judge_caption', 'judge'],
-  ['judge_conditions', 'judge'],
-])
+import type { ModelRole } from './registry'
 
 export type Length = 'short' | 'medium' | 'long' | { min_chars: number; max_chars: number }
 
@@ -25,7 +17,7 @@ export type Profile = {
 
 export type PipelineSettings = Pick<
   Config['pipeline'],
-  'node_models' | 'workers' | 'candidates' | 'tolerance' | 'workflow' | 'rollouts'
+  'node_models' | 'workers' | 'candidates' | 'tolerance' | 'workflow' | 'rollouts' | 'curation'
 > & {
   profiles: Profile[]
   profile_mode: 'all' | 'sample'
@@ -42,6 +34,8 @@ export type Variables = { required: string[]; optional: string[] }
 
 export type Recipe = Draft & {
   active: string
+  quality_mode: string
+  task: Pick<Config['pipeline'], 'backend' | 'sft' | 'conditioning' | 'captions'>
   default_workflow: Workflow
   fields: Record<string, Variables>
   versions: {
@@ -107,7 +101,7 @@ export type Evaluation = RolloutResult & {
   error?: string
 }
 
-export type Comparison = Pick<Choice, 'sample_id' | 'question' | 'kind'> & {
+type Comparison = Pick<Choice, 'sample_id' | 'question' | 'kind'> & {
   job_id: number
   images: boolean[]
   before: Evaluation | null

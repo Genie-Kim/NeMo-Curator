@@ -8,13 +8,16 @@ from urllib.parse import urlsplit
 from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from .curation.settings import Curation
 from .model_settings import CodexModel, OpenAIModel, Settings, Temperature, TokenLimit
 from .model_settings import ModelSettings as ModelSettings
 from .profiles import Effort, Profile
-from .workflow import RecordedWorkflow, Workflow, resolve_workflow
+from .rubrics.registry import RUBRICS
+from .workflow import RecordedWorkflow, Workflow, steps_workflow
+from .workflow.registry import FILTERS, MAX_RANGES, MODEL_NODES, NODES
 
 Conditioning = Literal["blind", "reference"]
-Node = Literal["solve", "caption", "judge_solution", "judge_caption", "judge_conditions"]
+Node = str
 
 
 class Endpoint(OpenAIModel):
@@ -50,7 +53,7 @@ class Rubric(Settings):
     """A built-in check or a plain-text scoring instruction for the judge."""
 
     model_config = ConfigDict(strict=True)
-    kind: Literal["judge", "answer", "length"]
+    kind: str
     weight: int = Field(default=1, ge=1, le=100)
     prompt: str | None = Field(default=None, min_length=1, max_length=4000)
     min_chars: int | None = Field(default=None, ge=0)
@@ -58,10 +61,13 @@ class Rubric(Settings):
 
     @model_validator(mode="after")
     def validate_options(self):
-        if (self.kind == "judge") != (self.prompt is not None):
+        if self.kind not in RUBRICS:
+            raise ValueError("Unknown rubric")
+        options = RUBRICS[self.kind].options
+        if (options == "prompt") != (self.prompt is not None):
             raise ValueError("Only a judge rubric takes a prompt, which is required")
         bounded = self.min_chars is not None or self.max_chars is not None
-        if (self.kind == "length") != bounded:
+        if (options == "bounds") != bounded:
             raise ValueError("Only a length rubric takes bounds and requires at least one")
         if self.max_chars is not None and (self.min_chars or 0) > self.max_chars:
             raise ValueError("min_chars must not exceed max_chars")
@@ -78,16 +84,24 @@ class RolloutSettings(Settings):
     min_score: float = Field(default=0.0, ge=0, le=100)
     rubrics: list[Rubric] = Field(min_length=1, max_length=8)
 
+    filters: list[str] | None = Field(default=None, max_length=len(FILTERS))
+
+    @field_validator("filters")
+    @classmethod
+    def unique_filters(cls, filters):
+        if filters and not set(filters) <= FILTERS.keys():
+            raise ValueError("Unknown rollout filter")
+        if filters and len(set(filters)) != len(filters):
+            raise ValueError("Each rollout filter can only appear once")
+        return filters
+
     def check_output(self, branch: str, operation: str) -> None:
-        text = operation in {"solve", "caption", "rewrite"}
+        output = NODES[operation].output(branch)
         for rubric in self.rubrics:
-            if rubric.kind == "answer" and not (text and branch == "solve"):
+            if output not in RUBRICS[rubric.kind].outputs:
                 raise PydanticCustomError(
-                    "rollout_answer", "Answer rubrics require an SFT generator or rewrite output"
-                )
-            if rubric.kind == "length" and not text:
-                raise PydanticCustomError(
-                    "rollout_length", "Length rubrics require a generator or rewrite output"
+                    "rollout_" + rubric.kind,
+                    f"{rubric.kind} rubric incompatible with {output} output",
                 )
 
 
@@ -97,6 +111,8 @@ class PipelineSnapshot(Settings):
     backend: Literal["openai", "designer", "curator", "codex"] = "openai"
     node_models: dict[Node, OpenAIModel | CodexModel] = Field(default_factory=dict)
     conditioning: Conditioning = "blind"
+    curation: Curation | None = None
+    quality_mode: Literal["production", "experiment"] = "production"
     blind_retry: bool = False
     profiles: list[Profile] = Field(default_factory=list)
     profile_mode: Literal["all", "sample"] = "sample"
@@ -112,7 +128,17 @@ class PipelineSnapshot(Settings):
     prompt_dir: Path | None = None
     image_root: Path | None = None
     workflow: RecordedWorkflow | None = None
-    rollouts: list[RolloutSettings] = Field(default_factory=list, max_length=2)
+    rollouts: list[RolloutSettings] = Field(default_factory=list, max_length=MAX_RANGES)
+
+    @field_validator("node_models")
+    @classmethod
+    def check_node_models(cls, value: dict, info: ValidationInfo) -> dict:
+        expected = CodexModel if info.data.get("backend") == "codex" else OpenAIModel
+        if not value.keys() <= MODEL_NODES:
+            raise ValueError("Unknown or non-model operation")
+        if any(type(model) is not expected for model in value.values()):
+            raise ValueError("Node generation settings must match the selected backend")
+        return value
 
 
 class PipelineSettings(PipelineSnapshot):
@@ -133,19 +159,13 @@ class PipelineSettings(PipelineSnapshot):
             raise ValueError("SFT generation is disabled for this dataset")
         if "caption" in operations and not info.data.get("captions"):
             raise ValueError("Caption generation is disabled for this dataset")
-        if info.data.get("conditioning") != "reference" and "judge_conditions" in operations:
+        if info.data.get("conditioning") != "reference" and any(
+            NODES[op].reference_only for op in operations
+        ):
             raise ValueError("Condition review requires reference conditioning")
         expected = CodexModel if info.data.get("backend") == "codex" else OpenAIModel
         if any(node.model is not None and type(node.model) is not expected for node in value.nodes):
             raise ValueError("Workflow models must match the selected backend")
-        return value
-
-    @field_validator("node_models")
-    @classmethod
-    def check_node_models(cls, value: dict, info: ValidationInfo) -> dict:
-        expected = CodexModel if info.data.get("backend") == "codex" else OpenAIModel
-        if any(type(model) is not expected for model in value.values()):
-            raise ValueError("Node generation settings must match the selected backend")
         return value
 
     @model_validator(mode="after")
@@ -170,27 +190,10 @@ class PipelineSettings(PipelineSnapshot):
 
     @model_validator(mode="after")
     def check_rollouts(self):
-        if not self.rollouts:
-            return self
-        # The only executable path is linear and excludes loading and exporting.
-        ((branch, path),) = resolve_workflow(self).paths().items()
-        ports = {node.id: i for i, node in enumerate(path)}
-        occupied: set[str] = set()
-        for segment in self.rollouts:
-            start = ports.get(segment.input)
-            end = ports.get(segment.output)
-            if start is None or end is None or start > end:
-                raise PydanticCustomError(
-                    "rollout_path", "Rollout endpoints must be ordered nodes on one active path"
-                )
-            nodes = path[start : end + 1]
-            included = {node.id for node in nodes}
-            if occupied & included:
-                raise PydanticCustomError(
-                    "rollout_overlap", "Rollout ranges may not share any node"
-                )
-            occupied.update(included)
-            segment.check_output(branch, nodes[-1].op)
+        if self.rollouts:
+            from .workflow.compiler import compile_plan
+
+            compile_plan(self)
         return self
 
 
@@ -209,7 +212,13 @@ class Config(Settings):
     @classmethod
     def load(cls, path: Path) -> "Config":
         with path.open("rb") as stream:
-            config = cls.model_validate(tomllib.load(stream))
+            data = tomllib.load(stream)
+        pipeline = data.get("pipeline", {})
+        if isinstance(pipeline, dict) and "steps" in pipeline:
+            if "workflow" in pipeline:
+                raise ValueError("Choose either steps or workflow")
+            pipeline["workflow"] = steps_workflow(pipeline.pop("steps"))
+        config = cls.model_validate(data)
         for field in ("prompt_dir", "image_root"):
             value = getattr(config.pipeline, field)
             if value is not None:

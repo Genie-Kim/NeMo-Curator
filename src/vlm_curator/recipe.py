@@ -285,7 +285,9 @@ def matches_answer(predicted: str, sample: Sample, *, tolerance: float) -> bool:
     return any(_matches_answer(predicted, ref, tolerance) for ref in references)
 
 
-def check_solution(candidate: Solution, sample: Sample, *, tolerance: float) -> str | None:
+def check_solution(
+    candidate: Solution, sample: Sample, *, tolerance: float, check_answer: bool = True
+) -> str | None:
     """Return the first deterministic rejection reason for the current candidate."""
     if not candidate.answerable:
         return "unanswerable"
@@ -308,7 +310,7 @@ def check_solution(candidate: Solution, sample: Sample, *, tolerance: float) -> 
     if not seen or (sample.requires_both and seen != {1, 2}):
         return "missing_evidence"
 
-    if not matches_answer(candidate.answer, sample, tolerance=tolerance):
+    if check_answer and not matches_answer(candidate.answer, sample, tolerance=tolerance):
         return "answer_mismatch"
     return None
 

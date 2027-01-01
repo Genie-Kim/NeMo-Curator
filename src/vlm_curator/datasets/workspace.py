@@ -8,6 +8,15 @@ from ..recipe import Prompts
 from . import scaffold, splits
 
 
+def select_profile(config: Config, profile: str | None) -> None:
+    if profile is None:
+        return
+    selected = [p for p in config.pipeline.profiles if p.name == profile]
+    if not selected:
+        raise ValueError(f"Unknown profile: {profile}")
+    config.pipeline.profiles = selected
+
+
 def _kind(value: str, *, existing: bool = False) -> str:
     if value == "mixed":
         # Keep historical runs and version lists accessible in the catalog.
@@ -61,7 +70,15 @@ class Dataset:
     def manifest(self, split: str) -> Path:
         if split not in splits.SPLITS:
             raise ValueError("Expected one of train, dev or holdout")
-        return _inside(self.data, f"{split}.jsonl")
+        manifest = _inside(self.data, f"{split}.jsonl")
+        if split == "train":
+            directory = _inside(self.data, "train")
+            # Existing datasets may already store only images in data/train/.
+            if directory.is_dir() and any(directory.glob("*.jsonl")):
+                if manifest.exists() and manifest.stat().st_size:
+                    raise ValueError("Choose data/train.jsonl or data/train/*.jsonl, not both")
+                return directory
+        return manifest
 
     def config(self) -> Config:
         if self.kind == "mixed":

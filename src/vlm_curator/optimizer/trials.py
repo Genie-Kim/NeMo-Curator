@@ -4,20 +4,21 @@ from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..backend import Backend, BackendError, EndpointError, Request
 from ..config import Config, Endpoint
+from ..datasets.workspace import select_profile
 from ..models import Sample
 from ..pipeline.manifest import digest
 from ..pipeline.runner import run, validate
 from ..recipe import Prompts, StandaloneReview
-from ..workflow import resolve_workflow
+from ..workflow.compiler import compile_plan
+from ..workflow.registry import Task
 from .evaluators import evaluate_many
 
-Target = Literal["solve", "caption"]
 Rating = Annotated[int, Field(strict=True, ge=0, le=4)]
 
 
@@ -74,45 +75,29 @@ class Meter:
         return self.client.generate(request)
 
 
-def for_target(config: Config, target: Target, profile: str | None) -> Config:
+def for_target(config: Config, target: Task, profile: str | None) -> Config:
     cfg = config.model_copy(deep=True)
     settings = cfg.pipeline
-    if settings.workflow:
-        settings.workflow = settings.workflow.only(target)
-        # The offline evaluator needs a scored review of the final text.
-        # A prior review becomes stale as soon as a rewrite changes its input.
-        required = {"judge_solution" if target == "solve" else "judge_caption"}
-        if target == "caption" and settings.conditioning == "reference":
-            required.add("judge_conditions")
-        reviewed = set()
-        for node in settings.workflow.paths()[target]:
-            if node.op == "rewrite":
-                reviewed.clear()
-            else:
-                reviewed.add(node.op)
-        if missing := required - reviewed:
-            raise ValueError(
-                f"Optimization needs {', '.join(sorted(missing))} after the last generation or rewrite"
-            )
-    if target == "solve" and settings.sft:
-        settings.captions = []
-    elif target == "caption" and settings.captions:
-        settings.sft = False
-    else:
+    plan = compile_plan(settings, scored=True)
+    if target != plan.task:
         raise ValueError(f"Target {target} is disabled for this dataset")
-    if profile is not None:
-        settings.profiles = [p for p in settings.profiles if p.name == profile]
-        if not settings.profiles:
-            raise ValueError(f"Unknown profile: {profile}")
+    # Optimizer ratings use the built-in scored judge for every final revision.
+    if missing := plan.missing_reviews:
+        raise ValueError(
+            f"Optimization needs {', '.join(sorted(missing))} after the last generation or rewrite"
+        )
+    select_profile(cfg, profile)
     # Optimizer comparisons have a separate, explicitly budgeted repeat count.
     settings.rollouts = []
+    # Score the same fixed dev and holdout rows for every prompt.
+    settings.curation = None
     for model in (cfg.teacher, cfg.judge):
         if isinstance(model, Endpoint):
             model.retries = 0
     return cfg
 
 
-def snapshot(source: Path, destination: Path, target: Target, split: str) -> None:
+def snapshot(source: Path, destination: Path, target: Task, split: str) -> None:
     """Freeze rows for paired trials. Evaluation outputs must not carry a train label."""
     with source.open(encoding="utf-8-sig") as rows, destination.open("x", encoding="utf-8") as out:
         for line in rows:
@@ -134,16 +119,13 @@ def scored(prompts: Prompts) -> Prompts:
 
 
 class TrialSet:
-    def __init__(
-        self, config: Config, prompts: Prompts, source: Path, target: Target, repeats: int
-    ):
+    def __init__(self, config: Config, prompts: Prompts, source: Path, target: Task, repeats: int):
         self.config = config
         self.source = source
         self.target = target
         self.plan = validate(config, source, prompts=scored(prompts))
         self.jobs = sum(self.plan["jobs"].values())
-        path = resolve_workflow(config.pipeline).paths()[target]
-        calls = sum(not node.op.startswith("check-") for node in path)
+        calls = compile_plan(config.pipeline).max_calls
         self.repeats = repeats
         self.max_calls = repeats * self.jobs * calls
 

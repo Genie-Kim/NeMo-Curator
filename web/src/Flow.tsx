@@ -1,3 +1,4 @@
+import { registry } from './registry'
 import { Fragment, useState, useMemo, useCallback, useEffect } from 'react'
 import {
   ReactFlow,
@@ -46,7 +47,8 @@ import {
 } from './api'
 import { Dialog, CopyText, Notice } from './ui'
 import { RolloutSummary } from './Rollouts'
-import { rangeMarkers, type RangeMarker } from './rollout'
+import { CurationSummary } from './Curation'
+import { judgeCount, rangeMarkers, type RangeMarker } from './rollout'
 import { GraphContext, NodeTools, useGraphEdit } from './workflow-tools'
 import {
   branches,
@@ -145,10 +147,14 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
       ...base,
       group: 'output',
       icon: FileOutput,
-      hint: run?.total ? num(run.counts.accepted) + '건 채택' : 'JSONL',
+      hint: run?.curation
+        ? num(run.curation.exported) + '건 저장'
+        : run?.total
+          ? num(run.counts.accepted) + '건 채택'
+          : 'JSONL',
       role: 'Output',
       explanation:
-        '검사를 통과한 최종 결과를 ' +
+        (p.curation ? '검수와 출력 정제를 통과한 결과를 ' : '검사를 통과한 최종 결과를 ') +
         (p.sft && p.captions.length
           ? '유형에 따라 sft.jsonl 또는 pretrain.jsonl'
           : p.sft
@@ -175,7 +181,7 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
         ' 프로필이 있다면 길이와 언어, 필수 용어도 검사합니다.',
     }
   }
-  const teacher = ['solve', 'caption', 'rewrite'].includes(op)
+  const teacher = registry.nodes[op]?.role === 'teacher'
   const model = node.model || p.node_models?.[id] || (teacher ? config.teacher : config.judge)
   const llm = { ...base, model, hint: model.model, role: teacher ? 'Teacher' : 'Judge' }
   if (op === 'solve' || op === 'caption')
@@ -190,7 +196,7 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
           : '필수 사실과 위치 조건을 참고해 이미지에 근거한 캡션을 생성합니다.'
         : '비공개 참조를 제공하지 않고 이미지를 바탕으로 생성합니다.',
     }
-  if (op === 'rewrite' || op === 'review')
+  if (registry.nodes[op]?.repeated)
     return {
       ...llm,
       group: teacher ? 'rewrite' : 'judge',
@@ -510,7 +516,7 @@ function Graph({
               <span>샘플당 1회 실행</span>
             )}
             {!!ranges.length && (
-              <button className="small rollout-enabled" onClick={() => showRollout(true)}>
+              <button className="small settings-enabled" onClick={() => showRollout(true)}>
                 롤아웃 {ranges.length}구간
                 {!!run?.stages.score_rollout && ' · ' + run.stages.score_rollout + '건 채점 중'}
               </button>
@@ -534,6 +540,11 @@ function Graph({
             </button>
           </div>
         </div>
+        <CurationSummary
+          settings={config.pipeline.curation}
+          sft={config.pipeline.sft}
+          counts={run?.curation}
+        />
         <div className="compact-steps">
           {active.length > 1 && !error && (
             <div className="switch">
@@ -658,9 +669,7 @@ function Graph({
       {readRollout && !!ranges.length && (
         <Dialog title="롤아웃 채점 기준" close={() => showRollout(false)}>
           <RolloutSummary ranges={ranges} expanded />
-          {ranges.some((spec) => spec.rubrics.some((r) => r.kind === 'judge')) && (
-            <small>LLM Judge 모델 · {config.judge.model}</small>
-          )}
+          {ranges.some(judgeCount) && <small>LLM Judge 모델 · {config.judge.model}</small>}
         </Dialog>
       )}
       {step && (

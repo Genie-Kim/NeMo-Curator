@@ -9,9 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..backend import BackendError
 from ..datasets import Dataset
+from ..pipeline.debug_cache import RecipePath, job_key
 from . import debugger, recipes, trials
 from .controller import ConflictError, backend_issue
-from .debug_cache import RecipePath, TraceCache, job_key
+from .debug_cache import TraceCache
 
 
 class Mutation(BaseModel):

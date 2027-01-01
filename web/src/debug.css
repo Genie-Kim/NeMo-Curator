@@ -313,7 +313,6 @@ dialog.debug-dialog {
   .debug-tabs svg {
     display: none;
   }
-  .editor-shell .edit-bar > .actions:last-child,
   .edit-node .dialog-footer {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

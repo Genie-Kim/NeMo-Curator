@@ -1,6 +1,6 @@
 # 프롬프트 자동 최적화
 
-[위키 홈](README.md) · [데이터셋 준비](datasets.md) · [프로필](profiles.md) · [노드 편집과 버전 관리](editor.md) · [Luna 실험 기록](../examples/optimizer/luna.json)
+[위키 홈](README.md) · [데이터셋 준비](datasets.md) · [프로필](profiles.md) · [CLI 버전 관리](versions.md) · [Luna 실험 기록](../examples/optimizer/luna.json)
 
 한 번에 한 데이터셋의 풀이 생성(`solve`) 또는 캡션 생성(`caption`) 지시문을 최적화한다. 프로젝트에 구현한 유전 알고리즘과 실패 지표 기반 Reflection을 사용한다. 기존 Codex, OpenAI 호환 서버, NVIDIA 연동을 그대로 사용할 수 있다.
 
@@ -80,13 +80,14 @@ uv run vlm-curator dataset versions datasets/diagram-sft
 |---|---|
 | `no_dev_gain` | 개발 기준을 통과한 후보가 없어 최종 비교를 생략했다. |
 | `no_holdout_gain` | 최종 검증에서 이득이 없거나 채택 수·누출 조건을 충족하지 못했다. |
-| `validated` | 검증을 통과해 `prompts/versions/<실험명>/`에 전체 템플릿과 `guidance.json`을 저장했다. |
+| `validated` | 검증을 통과해 `prompts/versions/<실험명>/`에 전체 템플릿, `guidance.json`, 운영 설정을 포함한 `version.json`을 저장했다. |
 
-검증을 통과해도 **활성 버전은 유지된다**. 웹에서 저장한 버전을 출발점으로 삼으면 그 버전의 모델 설정과 프로필을 함께 보존한다. `base`나 프롬프트 전용 버전에서 시작한 경우 모델과 프로필은 데이터셋의 `pipeline.toml`을 따른다.
+검증을 통과해도 **활성 버전은 유지된다**. 새 버전은 실험을 시작할 때의 전체 운영 설정을 고정한다. `base`나 기존 프롬프트 전용 버전에서 시작해도 동일하다. `--profile`로 평가할 프로필을 한정하거나 실험 중 롤아웃을 생략해도 결과 버전에는 모든 원래 프로필과 구간 설정이 남는다. 운영 파이프라인의 품질은 해당 버전으로 실제 롤아웃을 포함한 표본을 생성해 확인한다.
 
-아래는 `solve-v1`이 실제 등록된 경우다. 첫 명령으로 작은 표본을 생성하고 검토한 뒤, 두 번째 명령으로 기본 버전을 바꾼다. 마지막 명령은 필요할 때만 실행한다.
+아래는 `solve-v1`이 실제 등록된 경우다. 설정을 확인한 뒤 작은 표본을 생성한다. 검토를 마치면 기본 버전을 전환한다. 마지막 명령은 작업본으로 돌아갈 때만 실행한다.
 
 ```sh
+uv run vlm-curator dataset show datasets/diagram-sft --version solve-v1 --templates
 uv run vlm-curator dataset run datasets/diagram-sft --version solve-v1 --limit 1 --name preview
 uv run vlm-curator dataset activate datasets/diagram-sft solve-v1
 uv run vlm-curator dataset activate datasets/diagram-sft base

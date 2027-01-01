@@ -39,6 +39,9 @@ test('choose two independent port pairs, grade their outputs and run the saved w
   await ports(first, 'solve', 'solve')
   await first.getByLabel('롤아웃 횟수').fill('2')
   await first.getByLabel('루브릭 1 유형').selectOption('answer')
+  await first.locator('.rollout-filters summary').click()
+  await expect(first.getByLabel('출처 노출')).toBeChecked()
+  await first.getByLabel('언어·분량').uncheck()
   await expect(apply).toBeEnabled()
   await button(dialog, '구간 추가').click()
   const second = ranges.nth(1)
@@ -92,6 +95,7 @@ test('choose two independent port pairs, grade their outputs and run the saved w
     ['solve', 'solve'],
     ['check-solve', 'rewrite-1'],
   ])
+  expect(recipe.settings.pipeline.rollouts[0].filters).toEqual(['format', 'answer', 'leakage'])
   expect(recipe.active).toBe('base')
   await button(versions, '닫기').click()
   await button(editor, '닫기').click()
@@ -109,6 +113,8 @@ test('choose two independent port pairs, grade their outputs and run the saved w
   await button(page, '롤아웃 2구간').click()
   await expect(page.getByRole('dialog')).toContainText(criteria)
   await button(page.getByRole('dialog'), '닫기').click()
+  await page.getByText('타임라인', { exact: true }).click()
+  await expect(page.locator('.usage-report')).toContainText('모델 호출 7회')
   await page.getByText('샘플 및 결과', { exact: true }).click()
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await page.locator('tbody tr').filter({ hasText: 'SFT' }).first().click()

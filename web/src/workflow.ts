@@ -1,3 +1,4 @@
+import { contract, registry } from './registry'
 import { label, type Workflow, type WorkflowNode } from './api'
 
 export type Wire = Workflow['edges'][number]
@@ -7,8 +8,11 @@ export const isBranch = (id: string): id is Branch => id === 'solve' || id === '
 export const branchName = (id: Branch) => (id === 'solve' ? '풀이 경로' : '캡션 경로')
 export const has = (graph: Workflow, id: string) => graph.nodes.some((n) => n.id === id)
 export const stageTitle = (id: string) =>
-  id === 'loading' ? '입력 데이터' : id.startsWith('check-') ? '규칙 검사' : label(id)
-export const maxNodes = 32
+  id === 'loading'
+    ? registry.nodes.loading.title
+    : id.startsWith('check-')
+      ? label('check')
+      : label(id)
 
 // Follow links, never screen coordinates or the order of the API's node array.
 // A draft may have dangling ends while its ports are being rewired.
@@ -22,14 +26,9 @@ export function path(graph: Workflow, start: string): string[] {
   return ids
 }
 
-function branchOf(id: string) {
-  if (['solve', 'check-solve', 'judge_solution'].includes(id)) return 'solve'
-  if (['caption', 'check-caption', 'judge_caption', 'judge_conditions'].includes(id))
-    return 'caption'
-}
-
 export function workflowError(graph: Workflow) {
-  if (graph.nodes.length > maxNodes) return `노드는 최대 ${maxNodes}개까지 추가할 수 있습니다.`
+  if (graph.nodes.length > registry.max_nodes)
+    return `노드는 최대 ${registry.max_nodes}개까지 추가할 수 있습니다.`
   const ids = new Set(graph.nodes.map((n) => n.id))
   if (ids.size !== graph.nodes.length) return '노드 ID가 중복되었습니다.'
   if (!ids.has('loading') || !ids.has('exporting'))
@@ -44,7 +43,7 @@ export function workflowError(graph: Workflow) {
       return '입력 데이터는 풀이 생성 또는 캡션 생성에 직접 연결하세요.'
   }
   for (const { id, op, prompt } of graph.nodes) {
-    if ((op === 'review' || op === 'rewrite') && (!prompt?.trim() || prompt.trim().length > 16000))
+    if (registry.nodes[op]?.repeated && (!prompt?.trim() || prompt.trim().length > 16000))
       return `${stageTitle(id)} 지시문은 1~16,000자로 입력하세요.`
     if (id === 'loading' || id === 'exporting') continue
     const input = graph.edges.filter((e) => e.target === id)
@@ -55,7 +54,7 @@ export function workflowError(graph: Workflow) {
   const visited = new Set(['loading', 'exporting'])
   for (const branch of branches) {
     for (const id of path(graph, branch)) {
-      if (branchOf(id) && branchOf(id) !== branch)
+      if (!contract(id)?.tasks.includes(branch))
         return `${stageTitle(id)} 노드의 생성 경로가 맞지 않습니다.`
       visited.add(id)
     }
@@ -128,16 +127,9 @@ export function swap(graph: Workflow, a: string, b: string): Workflow {
   }
 }
 
-const instructions: Record<string, string> = {
-  rewrite:
-    'Preserve the meaning and correct details. Improve clarity and natural phrasing, checking all visual claims against the images. Keep the original language and format.',
-  review:
-    'Check that every factual statement is supported by the images and the task. Reject unsupported details, inconsistencies and references to hidden instructions.',
-}
-
 export function insert(graph: Workflow, op: string, after: string): Workflow {
   let id = op
-  const prompt = instructions[op]
+  const prompt = registry.nodes[op]?.instruction
   if (prompt) {
     let i = 1
     while (has(graph, op + '-' + i)) i++

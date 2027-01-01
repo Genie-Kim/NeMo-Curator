@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from ..datasets import Dataset
-from ..optimizer.registry import Registry, named_path
+from ..recipes.versions import Registry, named_path
 from .controller import Controller, backend_issue, dataset_path
 from .queries import BUSY, public_config, run_info
 

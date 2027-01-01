@@ -1,4 +1,5 @@
 import { Throughput } from './Throughput'
+import { CallDetails, UsageSummary } from './Usage'
 import { useEffect, useState } from 'react'
 import {
   Check,
@@ -25,6 +26,12 @@ import {
 } from './api'
 import { Dialog, Pill, CopyText, Wait, Notice, Empty, SearchBox, Select } from './ui'
 import { RolloutResults } from './Rollouts'
+
+const curationMessage = {
+  output_length: '채택된 생성문이 출력 글자 수 범위를 벗어나 학습 파일에서 제외되었습니다.',
+  output_duplicate: '채택된 생성문이 출력 중복 기준에 따라 학습 파일에서 제외되었습니다.',
+  pending: '채택된 생성문을 배치 정제한 뒤 학습 파일 포함 여부를 확인할 수 있습니다.',
+}
 
 type ViewProps = {
   url: string
@@ -121,6 +128,11 @@ export function Samples({
           </Select>
         </div>
         <div className="actions">
+          {run.curation && (
+            <small className="muted">
+              채택 {num(run.counts.accepted)}건 중 학습 데이터 {num(run.curation.exported)}건 저장
+            </small>
+          )}
           {run.exports.map((k) => (
             <a className="button small" download key={k} href={url + '/export/' + k}>
               <Download size={14} />
@@ -229,7 +241,18 @@ function EventList({ events, open }: { events: Events; open?: (id: number) => vo
             <small>.{String(Math.floor(item.ts * 1000) % 1000).padStart(3, '0')}</small>
           </time>
           <span className={'tick ' + item.stage} />
-          <b>{label(item.stage)}</b>
+          <div className="event-step">
+            <b>{label(item.stage)}</b>
+            {item.range_id && (
+              <small title={item.range_id}>
+                {Array.from(new Set(item.range_id.split('..')))
+                  .map(label)
+                  .join(' → ')}{' '}
+                구간 · 후보 #{item.draw_index}
+              </small>
+            )}
+            {item.calls && <CallDetails calls={item.calls} />}
+          </div>
           {item.job_id && open ? (
             <button className="link" onClick={() => open(item.job_id!)}>
               {item.sample_id} <ChevronRight size={14} />
@@ -239,9 +262,10 @@ function EventList({ events, open }: { events: Events; open?: (id: number) => vo
           )}
           <span className="muted">
             {item.kind && kindName(item.kind)}{' '}
-            {['rollout', 'score_rollout'].includes(item.stage)
-              ? ' · 후보 #' + item.attempt
-              : item.attempt > 1 && ' · ' + item.attempt + '차'}
+            {!item.range_id &&
+              (['rollout', 'score_rollout'].includes(item.stage)
+                ? ' · 후보 #' + item.attempt
+                : item.attempt > 1 && ' · ' + item.attempt + '차')}
           </span>
         </div>
       ))}
@@ -260,6 +284,7 @@ export function Timeline({ url, run, period, revision, open }: ViewProps) {
   return (
     <section className="panel">
       {run.history && <Throughput url={url} period={period} revision={revision} />}
+      <UsageSummary usage={run.usage} />
       <div className="tools between">
         <h2>
           <Clock3 />
@@ -483,7 +508,11 @@ export function SampleDetail({
                 </>
               ) : (
                 <>
-                  <Notice>학습 파일에 포함된 결과가 없습니다.</Notice>
+                  <Notice>
+                    {j.curation_reason
+                      ? curationMessage[j.curation_reason]
+                      : '학습 파일에 포함된 결과가 없습니다.'}
+                  </Notice>
                   {j.attempts.length > 0 && <Review attempt={j.attempts[j.attempts.length - 1]} />}
                 </>
               )}

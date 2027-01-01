@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from ..models import Sample
+from ..pipeline.inputs import lines
 from ..pipeline.media import identify
 
 SPLITS = ("train", "dev", "holdout")
@@ -31,29 +32,26 @@ def _record(db: sqlite3.Connection, field: str, value: str, split: str, number: 
 
 
 def _check(db: sqlite3.Connection, root: Path, split: str, path: Path) -> int:
-    try:
-        stream = path.open(encoding="utf-8-sig")
-    except FileNotFoundError:
+    if not path.exists():
         # A checkout can omit the ignored private manifests.
         return 0
     count = 0
-    with stream:
-        for number, line in enumerate(stream, 1):
-            if not line.strip():
-                continue
-            try:
-                sample = Sample.model_validate_json(line)
-                if split == "train" and sample.split != "train":
-                    raise ValueError("train.jsonl cannot include a non-training split label")
-                _record(db, "sample_id", sample.sample_id, split, number)
-                if sample.source_id:
-                    _record(db, "source_id", sample.source_id, split, number)
-                for ref in sample.images:
-                    key, _ = identify(root, ref)
-                    _record(db, "image", key, split, number)
-            except (ValueError, OSError, Image.DecompressionBombError) as exc:
-                raise ValueError(f"{path}:{number} {exc}") from exc
-            count += 1
+    for file, number, line in lines(path):
+        if not line.strip():
+            continue
+        try:
+            sample = Sample.model_validate_json(line)
+            if split == "train" and sample.split != "train":
+                raise ValueError("train.jsonl cannot include a non-training split label")
+            _record(db, "sample_id", sample.sample_id, split, number)
+            if sample.source_id:
+                _record(db, "source_id", sample.source_id, split, number)
+            for ref in sample.images:
+                key, _ = identify(root, ref)
+                _record(db, "image", key, split, number)
+        except (ValueError, OSError, Image.DecompressionBombError) as exc:
+            raise ValueError(f"{file}:{number} {exc}") from exc
+        count += 1
     return count
 
 

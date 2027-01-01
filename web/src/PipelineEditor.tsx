@@ -1,11 +1,12 @@
+import { registry } from './registry'
 import { useEffect, useMemo, useState } from 'react'
-import { Bug, History, Save, FlaskConical, PencilLine, Layers3 } from 'lucide-react'
-import { datasetUrl, type Detail, label, useData, type Workflow } from './api'
-import { draftOf, modelRoles, type Draft, type Recipe } from './editor-api'
+import { Bug, History, Save, FlaskConical, PencilLine, Layers3, ListFilter } from 'lucide-react'
+import { datasetUrl, type Detail, useData, type Workflow } from './api'
+import { draftOf, type Draft, type Recipe } from './editor-api'
 import { Dialog, Notice, Wait } from './ui'
 import { NodeEditor } from './NodeEditor'
 import { Flow } from './Flow'
-import { workflowError } from './workflow'
+import { stageTitle, workflowError } from './workflow'
 import { patchPipeline } from './node/fields'
 import { Versions, SaveVersion } from './Versions'
 import { TrialDialog, useTrial } from './Trial'
@@ -13,6 +14,7 @@ import { DebugDialog } from './DebugDialog'
 import { useDebug } from './debug-api'
 import { rolloutIssue } from './rollout'
 import { RolloutEditor } from './RolloutEditor'
+import { CurationEditor } from './CurationEditor'
 
 type Props = {
   dataset: Detail
@@ -44,7 +46,8 @@ function changes(base: Recipe, draft: Draft) {
     teacher: different(before.teacher, now.teacher),
     judge: different(before.judge, now.judge),
   }
-  for (const [stage, role] of modelRoles) {
+  for (const { op: stage, role, repeated } of Object.values(registry.nodes)) {
+    if (!role || repeated) continue
     const prior = before.pipeline.node_models?.[stage]
     const next = now.pipeline.node_models?.[stage]
     if (
@@ -59,7 +62,8 @@ function changes(base: Recipe, draft: Draft) {
   const links = (g: Workflow, id: string) =>
     g.edges.filter((e) => e.source === id || e.target === id)
   for (const node of graph.nodes) {
-    const role = node.op === 'rewrite' ? 'teacher' : node.op === 'review' ? 'judge' : null
+    const spec = registry.nodes[node.op]
+    const role = spec?.repeated ? spec.role : null
     if (
       different(
         original.nodes.find((n) => n.id === node.id),
@@ -72,16 +76,18 @@ function changes(base: Recipe, draft: Draft) {
   }
   return {
     changed,
-    dirty: changed.size > 0 || defaults.teacher || defaults.judge || different(original, graph),
+    dirty:
+      changed.size > 0 ||
+      defaults.teacher ||
+      defaults.judge ||
+      different(original, graph) ||
+      different(before.pipeline.curation ?? null, now.pipeline.curation ?? null),
   }
 }
 
 const stageName = (stage: string) =>
-  stage === 'loading'
-    ? '입력 데이터'
-    : stage.startsWith('check-')
-      ? '규칙 검사 · ' + (stage === 'check-solve' ? '풀이' : '캡션')
-      : label(stage)
+  stageTitle(stage) +
+  (stage.startsWith('check-') ? ' · ' + (stage === 'check-solve' ? '풀이' : '캡션') : '')
 
 export default function PipelineEditor(props: Props) {
   const url = datasetUrl(props.dataset.name)
@@ -123,31 +129,28 @@ function Editing({
   const [node, select] = useState(() =>
     draft.settings.pipeline.workflow!.nodes.some((n) => n.id === initial) ? initial : '',
   )
-  const [panel, open] = useState<'save' | 'versions' | 'trial' | 'debug' | 'rollout' | ''>('')
+  const [panel, open] = useState<
+    'save' | 'versions' | 'trial' | 'debug' | 'rollout' | 'curation' | ''
+  >('')
   const [message, tell] = useState(
     initial && !node
       ? '활성 버전에 이 노드가 없습니다. 버전 관리에서 실행 당시 버전을 불러올 수 있습니다.'
       : '',
   )
-  const { workflow, rollouts = [] } = draft.settings.pipeline
+  const { workflow, rollouts = [], curation } = draft.settings.pipeline
   const invalidRollout = rolloutIssue(workflow!, rollouts)
   const issue = workflowError(workflow!) || invalidRollout
   const trial = useTrial(url)
   const debug = useDebug(url, draft, panel === 'debug')
   const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
   const active = dataset.active || base.active
-  // Freeze the graph's task selection across monitor refreshes. Only use the
-  // draft's overrides when switching from one saved version to another.
-  const [tasks] = useState(() => {
-    const { backend, conditioning, sft, captions } = dataset.config!.pipeline
-    return { backend, conditioning, sft, captions }
-  })
+  // Task defaults belong to the version loaded in the editor.
   const config = useMemo(
     () => ({
       ...draft.settings,
-      pipeline: { ...tasks, ...draft.settings.pipeline },
+      pipeline: { ...base.task, ...draft.settings.pipeline },
     }),
-    [tasks, draft.settings],
+    [base.task, draft.settings],
   )
   const confirmDiscard = () => !dirty || window.confirm('저장하지 않은 변경 사항을 버리시겠어요?')
   useEffect(() => {
@@ -235,9 +238,13 @@ function Editing({
               <History size={16} />
               버전 관리
             </button>
+            <button className={curation ? 'settings-enabled' : ''} onClick={() => open('curation')}>
+              <ListFilter size={16} />
+              배치 정제 설정
+            </button>
             <button
               aria-label="롤아웃 설정"
-              className={rollouts.length ? 'rollout-enabled' : ''}
+              className={rollouts.length ? 'settings-enabled' : ''}
               onClick={() => open('rollout')}
             >
               <Layers3 size={16} />
@@ -300,6 +307,18 @@ function Editing({
             }}
           />
         </Dialog>
+      )}
+      {panel === 'curation' && (
+        <CurationEditor
+          settings={curation}
+          sft={base.task.sft}
+          close={dismiss}
+          apply={(curation) => {
+            setDraft(patchPipeline(draft, { curation }))
+            tell('')
+            dismiss()
+          }}
+        />
       )}
       {panel === 'rollout' && (
         <RolloutEditor

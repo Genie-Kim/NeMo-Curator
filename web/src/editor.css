@@ -29,6 +29,26 @@ dialog.editor-shell {
 .dialog-footer button:first-child {
   margin-right: auto;
 }
+label.editor-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 16px;
+}
+.editor-toggle input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
+button.settings-enabled {
+  background: var(--tint);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary), var(--line) 70%);
+}
 .edit-bar,
 .edit-bar .actions,
 .trial-end,
@@ -338,6 +358,13 @@ dialog.trial-dialog {
   .edit-bar > .actions {
     width: 100%;
   }
+  .edit-bar > .actions:last-child {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .edit-bar > .actions:last-child > .primary:nth-child(odd) {
+    grid-column: span 2;
+  }
   .trial-pick,
   .comparison {
     grid-template-columns: minmax(0, 1fr);
@@ -373,6 +400,11 @@ dialog.trial-dialog {
   }
   .candidate {
     padding: 14px;
+  }
+}
+@media (max-width: 510px) {
+  .edit-bar > .actions:last-child {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 430px) {

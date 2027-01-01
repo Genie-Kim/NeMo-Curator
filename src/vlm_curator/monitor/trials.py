@@ -14,14 +14,17 @@ from ..backend import EndpointError
 from ..config import Config
 from ..datasets import Dataset
 from ..models import Job, Sample
-from ..optimizer.registry import Registry, named_path
 from ..pipeline import runner
 from ..pipeline.debug import DebugPlan
-from ..pipeline.export import preview_text
+from ..pipeline.debug_session import variant, verified_images
+from ..pipeline.export import preview_text, public_decision, rollout_results
 from ..pipeline.inference import Generator, Reporter
-from ..pipeline.manifest import job_for_sample, with_profile
+from ..pipeline.inputs import rows
+from ..pipeline.manifest import job_for_sample
 from ..pipeline.media import identify
+from ..pipeline.reader import saved_job, snapshot
 from ..recipe import Prompts
+from ..recipes.versions import Registry, named_path
 from . import queries, recipes
 
 # Train selections live for the monitor process, just like the in-memory trial.
@@ -45,36 +48,39 @@ def _path(ds: Dataset, run: str) -> Path:
     return named_path(named_path(ds.root, "runs"), run)
 
 
-def _train(
-    ds: Dataset, q: str = "", kind: str = "", job_id: int | None = None
-) -> Iterator[tuple[int, Job]]:
-    config, _ = Registry(ds).load()
-    settings = config.pipeline
+def _train_rows(
+    ds: Dataset, q: str = "", job_id: int | None = None
+) -> Iterator[tuple[int, Sample, list[str]]]:
+    """Bind selection to the source row and images before a recipe strips private fields."""
     # Include the line number modulo 4096 in a JS-safe ID. A thumbnail lookup can
     # skip decoding images for all but one row out of each 4096 in a large file.
     start = (job_id - 1) % _STRIDE if job_id is not None else 0
     step = _STRIDE if job_id is not None else 1
-    with ds.manifest("train").open(encoding="utf-8-sig") as stream:
-        for line_no, line in islice(enumerate(stream), start, None, step):
-            if not line.strip():
-                continue
-            sample = Sample.model_validate_json(line)
-            if q.casefold() not in sample.sample_id.casefold():
-                continue
-            ids = [identify(ds.data, ref)[0] for ref in sample.images]
-            job = job_for_sample(sample, ids, settings)
-            if kind and job.kind != kind and not (kind == "caption" and job.kind != "sft"):
-                continue
-            payload = f"{line_no}:{job.model_dump_json()}".encode()
-            key = blake2b(payload, key=_KEY, digest_size=5).digest()
-            yield int.from_bytes(key) * _STRIDE + line_no % _STRIDE + 1, job
+    stream = rows(ds.manifest("train"))
+    for line_no, line in islice(enumerate(stream), start, None, step):
+        if not line.strip():
+            continue
+        sample = Sample.model_validate_json(line)
+        if q.casefold() not in sample.sample_id.casefold():
+            continue
+        ids = [identify(ds.data, ref)[0] for ref in sample.images]
+        payload = json.dumps([line_no, sample.model_dump(mode="json"), ids]).encode()
+        key = blake2b(payload, key=_KEY, digest_size=5).digest()
+        yield int.from_bytes(key) * _STRIDE + line_no % _STRIDE + 1, sample, ids
 
 
-def _select_train(ds: Dataset, job_id: int, sample_id: str = "") -> Job:
-    for key, job in _train(ds, sample_id, job_id=job_id):
+def _select_train(ds: Dataset, job_id: int, sample_id: str = "") -> tuple[Sample, list[str]]:
+    for key, sample, ids in _train_rows(ds, sample_id, job_id=job_id):
         if key == job_id:
-            return job
+            return sample, ids
     raise FileNotFoundError
+
+
+def _train(ds: Dataset, config: Config, q: str, kind: str) -> Iterator[tuple[int, Job]]:
+    for key, sample, ids in _train_rows(ds, q):
+        job = job_for_sample(sample, ids, config.pipeline)
+        if not kind or job.kind == kind or (kind == "caption" and job.kind != "sft"):
+            yield key, job
 
 
 def _choice(job_id: int, job: Job, stage: str) -> dict:
@@ -90,25 +96,37 @@ def _choice(job_id: int, job: Job, stage: str) -> dict:
 
 
 def choices(
-    ds: Dataset, run: str | None, q: str = "", kind: str = "", offset: int = 0, limit: int = 25
+    ds: Dataset,
+    run: str | None,
+    q: str = "",
+    kind: str = "",
+    offset: int = 0,
+    limit: int = 25,
+    *,
+    version: str | None = None,
 ) -> dict:
     """Fetch just one page and one lookahead item. Never materialize an entire manifest."""
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("Invalid sample page")
     if run is None:
-        page = islice(_train(ds, q, kind), offset, offset + limit + 1)
+        config, _ = Registry(ds).load(version)
+        page = islice(_train(ds, config, q, kind), offset, offset + limit + 1)
         items = [_choice(job_id, job, "pending") for job_id, job in page]
     else:
         rows = queries.job_choices(_path(ds, run), kind, q, offset, limit + 1)
         items = [_choice(job_id, job, stage) for job_id, job, stage in rows]
-    return {"items": items[:limit], "more": len(items) > limit}
+    result = {"items": items[:limit], "more": len(items) > limit}
+    if run is None:
+        result["captions"] = config.pipeline.captions
+    return result
 
 
 def test_image(ds: Dataset, run: str | None, job_id: int, index: int) -> tuple[bytes, str]:
     """Only serve verified local image bytes. Remote URLs never cross the UI boundary."""
     if run is not None:
         return queries.image_data(_path(ds, run), ds.data, job_id, index)
-    return queries.verified_image(ds.data, _select_train(ds, job_id), index)
+    sample, ids = _select_train(ds, job_id)
+    return queries.verified_image(ds.data, sample.images, ids, index)
 
 
 def _attempt(record: dict) -> dict:
@@ -120,14 +138,9 @@ def _attempt(record: dict) -> dict:
     }
     if nodes := record.get("nodes"):
         safe["steps"] = [node["id"] for node in nodes]
-    if review := record.get("review"):
-        keys = ("visual", "logic", "coverage", "standalone")
-        safe["review"] = {k: review[k] for k in keys if k in review}
-    if coverage := record.get("condition_review"):
-        keys = ("condition_id", "visible", "covered", "position_matches")
-        safe["condition_review"] = {
-            "checks": [{k: c[k] for k in keys if k in c} for c in coverage["checks"]]
-        }
+    for field in ("review", "condition_review"):
+        if decision := record.get(field):
+            safe[field] = public_decision(decision)
     return safe
 
 
@@ -135,8 +148,7 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
     attempts = result.get("attempts", [])
     pipeline = config["pipeline"]
     teacher = config["teacher"]
-    op = "solve" if job.kind == "sft" else "caption"
-    models = [pipeline.get("node_models", {}).get(op, teacher)["model"]]
+    models = [pipeline.get("node_models", {}).get(job.task, teacher)["model"]]
     text = ""
     if attempts and (candidate := attempts[-1].get("candidate")):
         workflow = pipeline.get("workflow") or {}
@@ -152,58 +164,22 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
         "model": " → ".join(models),
         "text": text,
         "attempts": [_attempt(a) for a in attempts],
-        **queries.rollout_results(result),
+        **rollout_results(result),
         **({"error": "모델 호출 또는 응답 검증 실패"} if result.get("error") else {}),
     }
 
 
 def selection(
-    ds: Dataset, run: str | None, job_id: int, sample_id: str
+    ds: Dataset, run: str | None, job_id: int, sample_id: str, *, config: Config
 ) -> tuple[Job, dict | None, dict | None]:
     """Resolve a server-owned sample. Never accept candidate or image data in a request."""
     if run is None:
-        return _select_train(ds, job_id, sample_id), None, None
-    path = _path(ds, run)
-    with queries.snapshot(path) as db:
-        row = db.execute("SELECT payload,result FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if not row:
-            raise FileNotFoundError
-        job = Job.model_validate_json(row["payload"])
-        if not row["result"]:
-            return job, None, None
-        meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
-    return job, json.loads(row["result"]), meta
-
-
-def verified_images(ds: Dataset, config: Config, job: Job, sample_id: str) -> list[bool]:
-    if job.sample.sample_id != sample_id:
-        raise ValueError("Sample selection changed")
-    local = []
-    for ref, expected in zip(job.sample.images, job.image_ids, strict=True):
-        actual, mime = identify(ds.data, ref)
-        if actual != expected:
-            raise ValueError("Selected image changed")
-        if mime is None and config.pipeline.backend == "codex":
-            raise ValueError("The Codex CLI requires local images")
-        local.append(mime is not None)
-    return local
-
-
-def variant(job: Job, config: Config, name: str | None) -> Job:
-    """Keep the selected image subset and task while applying the draft's profile."""
-    settings = config.pipeline
-    if not (settings.sft if job.kind == "sft" else job.kind in settings.captions):
-        raise ValueError("The selected task is disabled")
-    branch = "solve" if job.kind == "sft" else "caption"
-    if settings.workflow and branch not in settings.workflow.paths():
-        raise ValueError("The selected task is disabled in this workflow")
-    if (
-        job.kind != "sft"
-        and settings.conditioning == "reference"
-        and not job.sample.caption_conditions
-    ):
-        raise ValueError("The original job lacks caption conditions")
-    return with_profile(job, settings, name)
+        if config.pipeline.sft != (ds.kind == "sft"):
+            raise ValueError("The selected task is disabled for this dataset")
+        sample, ids = _select_train(ds, job_id, sample_id)
+        return job_for_sample(sample, ids, config.pipeline), None, None
+    with snapshot(_path(ds, run)) as db:
+        return saved_job(db, job_id)
 
 
 def compare(
@@ -222,12 +198,12 @@ def compare(
     capture: Callable[[Job, DebugPlan], None] | None = None,
 ) -> dict:
     """Run a single production Generator job; an optional missing baseline costs one more."""
-    job, previous, meta = selection(ds, run, job_id, sample_id)
+    job, previous, meta = selection(ds, run, job_id, sample_id, config=config)
     before = None
     if previous and meta and run:
         saved = queries.run_metadata(_path(ds, run)).get("prompt_version") or "base"
         before = _result(job, previous, saved, meta["config"])
-    local = verified_images(ds, config, job, sample_id)
+    local = verified_images(ds.data, config, job, sample_id)
     draft = variant(job, config, profile)
     stop = stop or Event()
 

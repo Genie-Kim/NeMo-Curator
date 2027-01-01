@@ -1,3 +1,4 @@
+import { registry } from './registry'
 import { createContext, useContext, useState } from 'react'
 import {
   ArrowLeft,
@@ -27,7 +28,6 @@ import {
   has,
   insert,
   isBranch,
-  maxNodes,
   path,
   remove,
   stageTitle,
@@ -203,7 +203,7 @@ function Palette({
   const [after, setAfter] = useState(wire?.source ?? branch)
   const route = path(graph, branch)
   const stock = path(defaults, branch).slice(1)
-  const full = graph.nodes.length >= maxNodes
+  const full = graph.nodes.length >= registry.max_nodes
   const add = (op: string, title: string, Icon: LucideIcon, hint: string) => (
     <button
       key={op}
@@ -236,7 +236,7 @@ function Palette({
           </button>
         </div>
       )}
-      {full && <p className="red">노드는 최대 {maxNodes}개까지 추가할 수 있습니다.</p>}
+      {full && <p className="red">노드는 최대 {registry.max_nodes}개까지 추가할 수 있습니다.</p>}
       {!allowed ? (
         <p className="muted">생성 노드와 결과 저장 사이에 노드를 추가할 수 있습니다.</p>
       ) : route.length === 0 ? (
@@ -269,8 +269,13 @@ function Palette({
             </label>
           )}
           <div className="palette-grid">
-            {add('rewrite', '다듬기', WandSparkles, '이미지를 보고 문장을 다시 씁니다.')}
-            {add('review', '추가 검수', ScanSearch, '직접 정한 기준으로 평가합니다.')}
+            {Object.values(registry.nodes)
+              .filter((n) => n.repeated && n.tasks.includes(branch))
+              .map((n) =>
+                n.role === 'teacher'
+                  ? add(n.op, n.title, WandSparkles, '이미지를 보고 문장을 다시 씁니다.')
+                  : add(n.op, n.title, ScanSearch, '직접 정한 기준으로 평가합니다.'),
+              )}
             {stock.map((id) =>
               add(
                 id,

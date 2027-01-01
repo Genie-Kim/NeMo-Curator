@@ -53,6 +53,16 @@ def _run(client, selection, mode):
     return result
 
 
+def test_debug_train_preserves_draft_hints_when_active_version_changes(client, ds, model):
+    selection = _input(client, "solve")
+    trials.activate_blind(ds)
+    choices = checked(client.get(API + "/choices?version=base&q=local"))
+    assert choices["items"][0]["id"] == selection["job_id"]
+    assert _run(client, selection, "all")["status"] == "accepted"
+    assert "private-hint" in model.calls[0].prompt
+    assert "private-hint" not in model.calls[1].prompt
+
+
 def test_cold_cache_and_all_four_execution_ranges(client, ds, model, monkeypatch):
     selection = _input(client)
     cold = post(client, "/debug/inspect", selection)

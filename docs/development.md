@@ -8,13 +8,20 @@
 |---|---|
 | 명령행 옵션과 실행 설정 | [cli.py](../src/vlm_curator/cli.py), [config.py](../src/vlm_curator/config.py), [local.toml](../configs/local.toml) |
 | 데이터셋 생성, 상태, 분할 중복 검사 | [datasets](../src/vlm_curator/datasets), [작업 공간 테스트](../tests/test_datasets.py) |
-| 최적화 계획, 후보 선택, 버전 관리 | [engine.py](../src/vlm_curator/optimizer/engine.py), [search.py](../src/vlm_curator/optimizer/search.py), [registry.py](../src/vlm_curator/optimizer/registry.py) |
+| 최적화 계획, 후보 선택 | [engine.py](../src/vlm_curator/optimizer/engine.py), [search.py](../src/vlm_curator/optimizer/search.py) |
 | 평가 척도와 제안 검증 | [evaluators](../src/vlm_curator/optimizer/evaluators), [strategies](../src/vlm_curator/optimizer/strategies), [통합 테스트](../tests/test_optimizer.py) |
 | 입력 데이터 규격과 이미지 처리 | [models.py](../src/vlm_curator/models.py), [media.py](../src/vlm_curator/pipeline/media.py) |
+| 대량 전처리와 후처리 | [입력 스트림](../src/vlm_curator/pipeline/inputs.py), [배치 설정](../src/vlm_curator/curation/settings.py), [NeMo CPU](../src/vlm_curator/curation/nemo.py), [GPU 중복 제거](../src/vlm_curator/curation/gpu.py), [출력 정제와 샤드](../src/vlm_curator/curation/output.py), [웹 편집기](../web/src/CurationEditor.tsx) |
 | 샘플별 작업 배정과 중복, 분할 충돌 검사 | [manifest.py](../src/vlm_curator/pipeline/manifest.py) |
 | 프롬프트, 모델 응답 형식과 정답 비교 | [prompts/v1](../src/vlm_curator/prompts/v1), [recipe.py](../src/vlm_curator/recipe.py) |
 | 조건부 입력 분리, 노출 검사와 필수 사실 대조 | [prompts/reference](../src/vlm_curator/prompts/reference), [conditioning.py](../src/vlm_curator/conditioning.py), [검증 테스트](../tests/test_conditioned.py) |
-| 그래프와 노드별 입력 | [연결 규칙](../src/vlm_curator/workflow.py), [모델 설정](../src/vlm_curator/model_settings.py), [요청 생성](../src/vlm_curator/pipeline/node_requests.py) |
+| 작업본과 스냅샷 | [실행 설정 분리](../src/vlm_curator/recipes/snapshots.py), [저장·활성화](../src/vlm_curator/recipes/versions.py), [호환성 테스트](../tests/test_snapshots.py) |
+| 노드와 구간 실행 계획 | [노드 정의](../src/vlm_curator/workflow/registry.py), [컴파일러](../src/vlm_curator/workflow/compiler.py), [CLI 사전 점검](../src/vlm_curator/datasets/planning.py), [실행 계약 테스트](../tests/test_compiler.py) |
+| 품질 검사와 누출률 | [공통 규칙](../src/vlm_curator/quality/policies.py), [집계](../src/vlm_curator/quality/measurement.py), [외부 검수](../src/vlm_curator/leakage.py) |
+| 채점 기준 | [루브릭 정의와 로컬 채점](../src/vlm_curator/rubrics/registry.py), [모델 요청](../src/vlm_curator/rubrics/judge.py) |
+| 단일 노드 CLI | [명령](../src/vlm_curator/debug_cli.py), [웹 공용 실행](../src/vlm_curator/pipeline/debug_session.py), [로컬 캐시](../src/vlm_curator/pipeline/debug_disk.py) |
+| 호출 이력과 비용 | [수집과 집계](../src/vlm_curator/pipeline/usage.py), [타임라인](../web/src/Usage.tsx), [테스트](../tests/test_usage.py) |
+| 그래프와 노드별 입력 | [연결 규칙](../src/vlm_curator/workflow/schema.py), [모델 설정](../src/vlm_curator/model_settings.py), [요청 생성](../src/vlm_curator/pipeline/node_requests.py) |
 | 구간별 롤아웃 | [입출력 구간 실행](../src/vlm_curator/pipeline/rollout.py), [출력 채점](../src/vlm_curator/pipeline/scoring.py), [설정 편집기](../web/src/RolloutEditor.tsx), [통합 테스트](../tests/test_rollout_runtime.py), [브라우저 테스트](../web/tests/rollout.spec.ts) |
 | 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py), [그래프 검증 테스트](../tests/test_workflow_schema.py), [실행 테스트](../tests/test_workflow_runner.py) |
 | 캔버스와 연결 편집 | [화면](../web/src/Flow.tsx), [연결 조작](../web/src/workflow.ts), [도구](../web/src/workflow-tools.tsx), [브라우저 테스트](../web/tests/workflow.spec.ts) |
@@ -23,9 +30,16 @@
 | 모니터링과 웹 실행 제어 | [단계 기록](../src/vlm_curator/pipeline/telemetry.py), [HTTP API](../src/vlm_curator/monitor/app.py), [실행 제어](../src/vlm_curator/monitor/controller.py), [프런트엔드](../web/src) |
 | 노드 편집과 버전 전환 | [편집기](../web/src/PipelineEditor.tsx), [입력 항목](../web/src/node), [초안 검증](../src/vlm_curator/monitor/recipes.py), [버전 테스트](../tests/test_recipe_versions.py) |
 | 단일 샘플 비교 | [테스트 제어](../src/vlm_curator/monitor/editor.py), [실행과 비교](../src/vlm_curator/monitor/trials.py), [HTTP 테스트](../tests/test_monitor_editor.py) |
-| 노드 디버깅 | [실행 범위와 기록](../src/vlm_curator/pipeline/debug.py), [입력 선택과 실행](../src/vlm_curator/monitor/debugger.py), [캐시](../src/vlm_curator/monitor/debug_cache.py), [API 테스트](../tests/test_monitor_debug.py), [웹 테스트](../web/tests/debug.spec.ts) |
+| 노드 디버깅 | [실행 범위와 기록](../src/vlm_curator/pipeline/debug.py), [입력 선택과 실행](../src/vlm_curator/monitor/debugger.py), [캐시](../src/vlm_curator/pipeline/debug_cache.py), [API 테스트](../tests/test_monitor_debug.py), [웹 테스트](../web/tests/debug.spec.ts) |
 | 동시성, 재개와 체크포인트 | [runner.py](../src/vlm_curator/pipeline/runner.py), [store.py](../src/vlm_curator/pipeline/store.py) |
 | 학습 형식과 통계 | [export.py](../src/vlm_curator/pipeline/export.py), [compare.py](../src/vlm_curator/compare.py) |
+
+## CLI와 웹이 공유하는 코드
+
+1. [CLI](cli.md)는 TOML과 프롬프트를 읽어 `Config`로 변환한다. 웹은 허용된 편집 항목만 적용한다. [버전 저장](versions.md)은 `recipes`가 담당하며 최적화기도 이 모듈을 사용한다. 기존 `optimizer.registry`는 import 호환용이다.
+2. `steps`는 로딩 단계에서 그래프로 확장한다. `compile_plan`이 일반 구간과 반복 구간, 호출 상한, 마지막 후보에 필요한 검수를 계산한다. 전체 실행과 사전 점검에서는 `require_valid()`를 호출한다. `Generator`는 채택 직전에도 선택된 경로의 최종 검수를 확인한다. `experiment`의 학습 출력은 export와 웹 다운로드 양쪽에서 차단한다.
+3. `vlm-curator nodes`와 `GET /api/registry`가 동일한 노드와 루브릭 정의를 제공한다. 새 노드를 넣을 때 `NodeSpec`에 작업·역할과 반복 여부를 정의하고 요청 작성, 응답 처리와 디버그 입력 복원을 함께 테스트한다. 새 루브릭은 `RubricSpec`에 적용 가능한 출력, 옵션과 채점 함수를 등록한다. 새 입력 형식이 필요하면 웹 편집기도 추가한다.
+4. `pipeline`은 실행과 이력 기록을 담당한다. CLI와 웹은 같은 디버그 세션을 사용하고, 캐시 수명과 요청 제어만 따로 관리한다. 분리된 프로세스의 CLI와 웹은 같은 실행 폴더를 조회할 수 있다.
 
 ## 처리 규칙
 
@@ -33,7 +47,7 @@
 
 `job_for_sample`은 원본 이미지 순서를 유지하고, 데이터셋 종류와 샘플에 맞는 생성 유형 하나와 프로필 하나를 선택한다. 중복 제거 후 SQLite에 `sample_id`별 작업을 최대 한 건 등록한다. 웹 테스트와 본 실행은 같은 선택 규칙을 공유한다.
 
-`Generator.run`이 경로를 한 번 순회한다. 요청은 `NodeInputs`에서 구성한다. `Sections`는 지정한 구간에 진입할 때 같은 상태에서 후보를 독립적으로 생성하고, 출력 루브릭으로 선택한 상태 하나만 다음 단계로 전달한다. `rollout_ranges`에 구간별 비교 결과가 남는다. 명시적으로 저장한 그래프의 `nodes` 배열에는 중간 결과가 남는다. 최상위 `candidate`는 마지막 후보를 가리킨다. 다듬기에서 문장이 바뀌면 최상위 검수 결과를 비운다.
+`Generator.run`이 경로를 한 번 순회한다. 요청은 `NodeInputs`에서 구성한다. `Sections`는 지정한 구간에 진입할 때 같은 상태에서 후보를 독립적으로 생성하고, 출력 루브릭으로 선택한 상태 하나만 다음 단계로 전달한다. `rollout_ranges`에 구간별 비교 결과가 남는다. 명시적으로 저장한 그래프의 `nodes` 배열에는 중간 결과가 남는다. 최상위 `candidate`는 마지막 후보를 가리킨다. 다듬기마다 이전 판정은 이력에만 남는다. `generations`는 탈락한 반복 후보까지 시간순으로 담는다. 채택한 문장은 `final_generation` 인덱스로 찾는다.
 
 1. 한 작업은 순서가 고정된 이미지 목록을 갖는다. 작업을 시작할 때 로컬 이미지 해시를 다시 대조한다. 생성과 검수는 같은 이미지 입력을 사용한다.
 2. 풀이 후보는 `answerable`, `evidence`, `explanation`, `answer`를 반환한다. 각 근거는 `image_index`를 1부터 사용한다. 필요한 이미지가 빠졌거나 답할 수 없거나 설명이 비어 있으면 후보를 기각한다.
@@ -42,6 +56,8 @@
 5. 전체 실행에서는 주 스레드만 SQLite에 결과를 쓴다. 처리 중에는 작업 목록을 일정 개수씩 읽고, 출력 시에도 한 행씩 순회한다. 학습 파일에는 채택된 풀이와 답 또는 캡션이 들어간다. 단답형은 답만 내보낸다. 검수 사유와 개별 후보의 내부 필드는 감사 파일에 남긴다.
 6. 웹 샘플 테스트도 같은 `Generator`로 생성·검수하고 `training_row`로 출력 문장을 만든다. 테스트에서는 체크포인트를 읽기 전용으로 열며, 반려된 후보도 비교할 수 있다. 테스트 결과는 서버 메모리에만 남는다.
 7. [노드 디버깅](editor.md#노드-디버깅)은 데이터셋의 `/debug/inspect`에서 서버가 샘플과 노드 입력을 확인한다. `/debug/pin`으로 고정하고 `/debug`에 실행을 요청한다. 세 요청 모두 POST다. 클라이언트는 샘플 식별자와 서버가 발급한 키를 보내며 중간 후보를 직접 보내지 않는다. 상태 조회는 `GET /debug/{id}`, 중지는 `POST /debug/{id}/stop`을 사용한다. 추가 모델 연동 시 공급자가 제공한 사용량만 `record_usage`에 전달한다.
+
+롤아웃이 있는 체크포인트는 후보 필터를 도입하면서 형식 6을 사용한다. 이전 구간 실행은 조회용으로 두고 새 이름으로 시작한다. [실행과 복구](operations.md)를 참고한다.
 
 ## 새 모델 연결
 

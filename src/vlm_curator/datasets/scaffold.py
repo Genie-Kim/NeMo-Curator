@@ -3,7 +3,8 @@
 import json
 
 from ..config import Config, Endpoint, PipelineSettings
-from ..workflow import resolve_workflow
+from ..workflow import Workflow, resolve_workflow, steps_workflow
+from ..workflow.registry import NODES
 
 OPTIMIZER = """generations = 2
 population = 3
@@ -41,6 +42,9 @@ README = """# 데이터셋 작업 공간
 5. `prompts/base/`에서 프롬프트를 편집하고 `prompts/versions/`에 버전을 보관합니다.
    최적화 예산은 `optimizer.toml`에서 설정합니다.
 
+대량 입력은 `data/train.jsonl`을 비운 뒤 `data/train/*.jsonl`로 나눌 수 있습니다.
+웹의 배치 정제 설정 또는 `pipeline.toml`의 `[pipeline.curation]`으로 입력·출력 필터와 샤드 크기를 지정합니다.
+
 학습 데이터 생성 결과는 `runs/`, 실험 기록은 `experiments/`에 보관합니다.
 `data/`와 두 결과 폴더는 비공개 자료를 포함할 수 있어 Git에서 기본적으로 제외합니다.
 """
@@ -62,7 +66,7 @@ def default_config() -> Config:
 
 def scope(settings: PipelineSettings, kind: str) -> None:
     if settings.workflow is not None:
-        settings.workflow = settings.workflow.only("solve" if kind == "sft" else "caption")
+        settings.workflow.only("solve" if kind == "sft" else "caption")
     settings.sft = kind != "caption"
     if kind == "sft":
         settings.captions = []
@@ -83,6 +87,17 @@ def _value(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, allow_nan=False).replace("\x7f", "\\u007f")
 
 
+def _steps(graph: Workflow) -> list | None:
+    """Prefer the short form only if it preserves the layout and all node settings."""
+    steps = []
+    for node in next(iter(graph.paths().values())):
+        if NODES[node.op].repeated:
+            steps.append(node.model_dump(mode="json", exclude={"x", "y"}, exclude_none=True))
+        else:
+            steps.append(node.op)
+    return steps if steps_workflow(steps) == graph else None
+
+
 def pipeline_toml(config: Config) -> str:
     """Rebase paths and preserve profiles, discarding unrelated source comments."""
     data = config.model_dump(mode="json", exclude_none=True)
@@ -93,14 +108,21 @@ def pipeline_toml(config: Config) -> str:
     pipeline.update(image_root="data", prompt_dir="prompts/base")
     if not pipeline["node_models"]:
         pipeline.pop("node_models")
-    if not pipeline["rollouts"]:
-        pipeline.pop("rollouts")
+    rollouts = pipeline.pop("rollouts")
+    curation = pipeline.pop("curation", None)
     profiles = pipeline.pop("profiles")
+    if graph := config.pipeline.workflow:
+        if steps := _steps(graph):
+            pipeline.pop("workflow")
+            pipeline["steps"] = steps
 
     def section(header, values):
         return "\n".join([header, *(f"{k} = {_value(v)}" for k, v in values.items())])
 
     sections = [section("[pipeline]", pipeline)]
+    if curation:
+        sections.append(section("[pipeline.curation]", curation))
+    sections.extend(section("[[pipeline.rollouts]]", r) for r in rollouts)
     sections.extend(section("[[pipeline.profiles]]", p) for p in profiles)
     sections.extend(section(f"[{role}]", data[role]) for role in ("teacher", "judge"))
     return "\n\n".join(sections) + "\n"

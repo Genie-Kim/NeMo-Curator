@@ -1,6 +1,8 @@
 # 데이터셋마다 독립적으로 작업하기
 
-[위키 홈](README.md) · [예제 4종](../datasets/README.md) · [입력 규격](data.md) · [모니터링](monitor.md) · [자동 최적화](optimizer.md)
+[위키 홈](README.md) · [예제 4종](../datasets/README.md) · [입력 규격](data.md) · [CLI 버전 관리](versions.md) · [모니터링](monitor.md) · [자동 최적화](optimizer.md)
+
+대량 입력은 `data/train/*.jsonl`에 나누어 둘 수 있다. [여러 입력 파일과 NeMo 정제](curation.md)에서 파일 경계 처리, 입력 중복 검사와 학습 파일 분할을 설명한다.
 
 ## 1. 종류와 설정 선택
 
@@ -75,9 +77,19 @@ uv run vlm-curator dataset versions datasets/geometry
 
 ## 3. 생성, 재개, 결과 확인
 
+먼저 `pipeline.toml`과 `prompts/base/`에서 모델과 프롬프트를 편집한다. `plan`으로 검수 순서와 호출 상한을 확인하고, `check`로 입력을 검사한 뒤 `snapshot`으로 설정을 고정한다. 다음 명령은 모델을 호출하지 않는다.
+
 ```sh
-uv run vlm-curator dataset run datasets/geometry --name pilot --limit 20 --workers 2
-uv run vlm-curator dataset run datasets/geometry --name train-v1 --workers 10
+uv run vlm-curator plan datasets/geometry --version base
+uv run vlm-curator dataset check datasets/geometry --version base
+uv run vlm-curator dataset snapshot datasets/geometry --name geometry-v1
+```
+
+`dataset run`은 모델을 호출한다. 표본을 확인한 뒤 같은 버전으로 전체 입력을 처리한다. 두 실행은 각각 별도 폴더에 기록된다.
+
+```sh
+uv run vlm-curator dataset run datasets/geometry --version geometry-v1 --name pilot --limit 20 --workers 2
+uv run vlm-curator dataset run datasets/geometry --version geometry-v1 --name train-v1 --workers 10
 uv run vlm-curator dataset status datasets/geometry
 ```
 
@@ -85,11 +97,11 @@ uv run vlm-curator dataset status datasets/geometry
 
 `status`는 저장된 실행 결과와 실험 기록을 요약한다. 진행 중인 작업은 [대시보드](monitor.md)의 파이프라인과 타임라인에서 확인한다.
 
-학습에는 `runs/<이름>/sft.jsonl`의 `messages` 또는 `pretrain.jsonl`의 `text`와 대응 이미지를 사용한다. 이미지의 기준 폴더는 `data/`다. `audit.jsonl`이나 `experiments/`는 정답과 평가용 정보를 포함한다. 데이터셋별 `.gitignore`는 원본·생성물·실험 기록을 제외한다. 공유 전 설정과 프롬프트에 비공개 값이 없는지 확인한다.
+`quality_mode = "production"`이 기본이다. 학습에는 `runs/<이름>/sft.jsonl`의 `messages` 또는 `pretrain.jsonl`의 `text`와 대응 이미지를 사용한다. `experiment` 모드에서는 후보를 검토할 수 있고 학습 파일은 비어 있다. 이미지의 기준 폴더는 `data/`다. `audit.jsonl`이나 `experiments/`는 정답과 평가용 정보를 포함한다. 데이터셋별 `.gitignore`는 원본·생성물·실험 기록을 제외한다. 공유 전 설정과 프롬프트에 비공개 값이 없는지 확인한다.
 
 ## 4. 버전과 프로필 선택
 
 1. `dataset check`, `dataset run`, `optimize`는 활성 버전을 사용한다. 특정 버전을 일회성으로 선택하려면 `--version`을 붙인다. `--version base`는 현재 `pipeline.toml`과 `prompts/base/`를 읽는다.
-2. [파이프라인 편집](editor.md)에서 기본값을 불러와 프롬프트와 모델 설정, [출력 프로필](profiles.md)을 한 버전으로 저장한다. 기존 버전에서 분기할 때도 새 이름을 사용한다. 기본 파일에서 직접 프로필을 추가하려면 `pipeline.toml`에 `[[pipeline.profiles]]`를 설정한다.
-3. `--profile ko-short`처럼 선택한 버전에 등록된 프로필을 지정하면 한 프로필로만 생성하거나 최적화한다. 생략하면 생성은 샘플마다 프로필 하나를 배정하고, 최적화는 공통 지시문을 찾는다.
+2. [CLI 버전 관리](versions.md)의 `dataset snapshot`은 기본적으로 `base`를 저장한다. 저장본을 다음 실행의 기본값으로 지정하려면 `uv run vlm-curator dataset activate datasets/geometry geometry-v1`을 실행한다. [웹 편집](editor.md)도 같은 버전 목록을 공유한다.
+3. [출력 프로필](profiles.md)은 `pipeline.toml`의 `[[pipeline.profiles]]`에 추가한다. `--profile ko-short`처럼 지정하면 한 프로필로만 생성하거나 최적화한다. 생략하면 생성은 샘플마다 프로필 하나를 배정하고, 최적화는 공통 지시문을 찾는다.
 4. `conditioning`을 변경할 때는 해당 모드의 [템플릿](prompts.md)도 함께 준비하고 `dataset check`로 다시 확인한다.

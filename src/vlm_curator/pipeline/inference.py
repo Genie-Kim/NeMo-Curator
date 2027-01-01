@@ -13,7 +13,7 @@ from ..backend import Backend, BackendError, EndpointError
 from ..conditioning import check_conditions, leaks_reference
 from ..config import PipelineSettings
 from ..models import Job
-from ..profiles import check_text
+from ..quality.policies import check_candidate
 from ..recipe import (
     Caption,
     ConditionReview,
@@ -21,11 +21,12 @@ from ..recipe import (
     Review,
     Solution,
     StandaloneReview,
-    check_caption,
-    check_solution,
 )
-from ..workflow import WorkflowNode, resolve_workflow
+from ..workflow import WorkflowNode
+from ..workflow.compiler import ExecutionPlan, compile_plan
+from ..workflow.registry import LOCAL, NODES
 from .debug import DebugPlan
+from .export import training_text
 from .media import load_images
 from .node_requests import NodeInputs
 from .rollout import PathState, Sections
@@ -52,9 +53,11 @@ class Generator:
     root: Path
     stop: Event = field(default_factory=Event)
 
+    plan: ExecutionPlan | None = None
+
     @cached_property
-    def _paths(self) -> dict[str, list[WorkflowNode]]:
-        return resolve_workflow(self.settings).paths()
+    def compiled(self) -> ExecutionPlan:
+        return self.plan or compile_plan(self.settings)
 
     def run(
         self, job: Job, report: Reporter = lambda *_: None, *, debug: DebugPlan | None = None
@@ -64,8 +67,11 @@ class Generator:
             debug.calls = 0
         if self.stop.is_set():
             return {"status": "pending", "attempts": []}
-        path = self._paths.get("solve" if job.kind == "sft" else "caption")
-        if not path:
+        plan = self.compiled
+        if not debug:
+            plan.require_valid()
+        path = list(plan.path)
+        if plan.task != job.task:
             raise ValueError("The selected task is disabled in this workflow")
         candidate = None
         if debug:
@@ -79,12 +85,17 @@ class Generator:
         # Partial debugging visits its slice once, even inside a rollout range.
         ranged = bool(self.settings.rollouts) and (not debug or debug.mode == "all")
         ranges = []
+        generations = []
         record = {"attempt": debug.attempt if debug else 1}
 
         def finish(status, **fields):
             result = dict(status=status, attempts=[record], **fields)
             if ranges:
                 result["rollout_ranges"] = ranges
+            if generations:
+                result["generations"] = generations
+                if state.generation is not None:
+                    result["final_generation"] = state.generation
             return result
 
         feedback = debug.feedback if debug else ""
@@ -93,11 +104,11 @@ class Generator:
         if candidate is not None:
             record["candidate"] = candidate.model_dump()
         state = PathState(record, candidate)
-        execute = partial(self._execute, inputs, feedback, report, debug)
+        execute = partial(self._execute, inputs, feedback, report, debug, generations)
         try:
             if ranged:
                 sections = Sections(self.settings, self.backend, inputs, self.stop, report, debug)
-                reason = sections.run(path, state, execute, ranges)
+                reason = sections.run(plan.blocks, state, execute, ranges)
             else:
                 reason = execute(path, state)
         except EndpointError as exc:
@@ -116,6 +127,14 @@ class Generator:
             reason = self._check(state.candidate, job, record)
             if reason:
                 record["rejected_by"] = "exporting"
+        if (
+            reason is None
+            and not debug
+            and plan.mode == "production"
+            and not state.reviewed.issuperset(plan.required_reviews)
+        ):
+            reason = "missing_final_review"
+            record["rejected_by"] = "exporting"
         if reason is None:
             return finish("accepted")
         record["rejection"] = reason
@@ -127,6 +146,7 @@ class Generator:
         feedback: str,
         report: Reporter,
         debug: DebugPlan | None,
+        generations: list[dict],
         path: list[WorkflowNode],
         state: PathState,
     ) -> str | None:
@@ -135,7 +155,7 @@ class Generator:
         attempt = record["attempt"]
         for node in path:
             candidate = state.candidate
-            local = node.op in {"check-solve", "check-caption"}
+            local = node.op in LOCAL
             if (not local or debug) and self.stop.is_set():
                 return "interrupted"
             step = {"id": node.id}
@@ -172,6 +192,17 @@ class Generator:
                 if isinstance(result, Solution | Caption):
                     state.candidate = result
                     state.checked = False
+                    state.reviewed = frozenset()
+                    state.generation = len(generations)
+                    generations.append(
+                        {
+                            "node_id": node.id,
+                            "range_id": state.range_id,
+                            "draw_index": state.draw_index,
+                            "text": training_text(inputs.job, output),
+                            "leak_flag": leaks_reference(result),
+                        }
+                    )
                     # A review of an earlier draft cannot certify the rewritten text.
                     for key in ("review", "condition_review", "chars"):
                         record.pop(key, None)
@@ -184,9 +215,16 @@ class Generator:
                     )
                 else:
                     step["review"] = output
-                    if node.op != "review":
+                    if not NODES[node.op].repeated:
                         record["review"] = step["review"]
                     reason = _review_failure(result)
+                if not reason:
+                    verdict = (
+                        "judge_conditions"
+                        if isinstance(result, ConditionReview)
+                        else self.compiled.required_reviews[0]
+                    )
+                    state.reviewed = state.reviewed | {verdict}
             if reason:
                 if "nodes" in record:
                     record["rejected_by"] = node.id
@@ -197,23 +235,10 @@ class Generator:
         return None
 
     def _check(self, candidate: Solution | Caption, job: Job, record: dict) -> str | None:
-        reason = (
-            check_solution(candidate, job.sample, tolerance=self.settings.tolerance)
-            if isinstance(candidate, Solution)
-            else check_caption(candidate)
+        return check_candidate(
+            candidate,
+            job,
+            self.settings,
+            record=record,
+            strict_review=issubclass(self.prompts.review_schema, StandaloneReview),
         )
-        if reason:
-            return reason
-        if (
-            self.settings.conditioning == "reference"
-            and isinstance(candidate, Solution)
-            and candidate.explanation == candidate.answer
-        ):
-            return "not_standalone"
-        if issubclass(self.prompts.review_schema, StandaloneReview) and leaks_reference(candidate):
-            return "reference_leak"
-        if profile := job.profile:
-            body = candidate.body if isinstance(candidate, Solution) else candidate.text
-            record["chars"] = len(body)
-            return check_text(body, profile, job.kind)
-        return None

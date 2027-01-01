@@ -105,6 +105,43 @@ def select(ds, run=None, **filters):
     return dict(job_id=job["id"], sample_id=job["sample_id"], profile=job["profile"], run=run)
 
 
+def activate_blind(ds):
+    registry = Registry(ds)
+    cfg = ds.config()
+    cfg.pipeline.conditioning = "blind"
+    if not cfg.pipeline.sft:
+        cfg.pipeline.captions = ["short", "comparative"]
+    registry.publish("blind", Prompts(conditioning="blind"), {}, config=cfg)
+    registry.activate("blind")
+
+
+def test_train_preview_uses_selected_version_for_caption_kind_and_conditions(caption_ds, script):
+    ds = caption_ds
+    activate_blind(ds)
+    from vlm_curator.monitor.recipes import describe
+
+    assert describe(ds)["task"]["conditioning"] == "blind"
+    assert describe(ds, "base")["task"]["captions"] == ["dense", "comparative"]
+    assert describe(ds, "base")["task"]["conditioning"] == "reference"
+    assert trials.choices(ds, None, q="single-1")["items"][0]["kind"] == "short"
+    selected = select(ds, q="single-1", kind="dense", version="base")
+    result = trials.compare(ds, *Registry(ds).load("base"), **selected, baseline=True)
+    assert result["kind"] == "dense"
+    assert result["before"]["status"] == result["after"]["status"] == "accepted"
+    assert all("private-fact-1" in r.prompt for r in script.calls if r.operation == "caption")
+    assert "private-" not in json.dumps(result)
+
+
+def test_blind_selection_detects_changes_to_hidden_references(ds, script):
+    activate_blind(ds)
+    selected = select(ds)
+    source = ds.manifest("train")
+    source.write_text(source.read_text().replace("private-hint", "changed"))
+    with pytest.raises(FileNotFoundError):
+        trials.compare(ds, *Registry(ds).load("base"), **selected)
+    assert not script.calls
+
+
 def test_preview_offers_only_the_datasets_task_and_keeps_image_pair_together(
     ds, caption_ds, script
 ):

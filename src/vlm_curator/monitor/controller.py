@@ -11,11 +11,13 @@ from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 
 from ..backend import BackendError
+from ..curation.engine import require as require_engine
 from ..datasets import Dataset
-from ..datasets.cli import select_profile
-from ..optimizer.registry import Registry, named_path
+from ..datasets.workspace import select_profile
 from ..pipeline.lease import exclusive, file_busy
 from ..pipeline.runner import run
+from ..recipes.versions import Registry, named_path
+from ..workflow.compiler import compile_plan
 
 MAX_WORKERS = 128
 _ACTIVE = {"starting", "running", "stopping"}
@@ -173,6 +175,16 @@ class Controller:
             version = registry.active if version is None else version
             config, prompts = registry.load(version)
             select_profile(config, profile)
+            plan = compile_plan(config.pipeline)
+            if plan.mode == "production" and plan.missing_reviews:
+                raise ConflictError(
+                    "마지막 생성 또는 다듬기 뒤에 검수 노드가 필요합니다. "
+                    + ", ".join(plan.missing_reviews)
+                )
+            try:
+                require_engine(config.pipeline.curation)
+            except ValueError as exc:
+                raise ConflictError(str(exc)) from None
             if issue := backend_issue(config.pipeline.backend):
                 raise ConflictError(issue)
             if workers is None:
