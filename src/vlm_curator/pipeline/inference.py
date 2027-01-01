@@ -15,7 +15,6 @@ from ..recipe import (
     Caption,
     ConditionReview,
     Prompts,
-    Review,
     Solution,
     StandaloneReview,
     check_caption,
@@ -126,7 +125,7 @@ class Generator:
             and candidate.explanation == candidate.answer
         ):
             return "not_standalone"
-        if conditioned and leaks_reference(candidate):
+        if issubclass(self.prompts.review_schema, StandaloneReview) and leaks_reference(candidate):
             return "reference_leak"
         if profile:
             body = candidate.body if isinstance(candidate, Solution) else candidate.text
@@ -140,7 +139,7 @@ class Generator:
         prompt = self.prompts.render(
             judge_op, profile=profile, candidate=candidate.model_dump_json(), **context
         )
-        schema = StandaloneReview if conditioned else Review
+        schema = self.prompts.review_schema
         request = Request("judge", judge_op, prompt, images, schema)
         review = schema.model_validate(self.backend.generate(request))
         record["review"] = review.model_dump()

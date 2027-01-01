@@ -2,6 +2,8 @@
 
 이미지 1~2장으로 시각적 근거가 있는 SFT 답변과 사전학습용 캡션을 생성한다. 사용자에게 보여 줄 수 있는 풀이와 캡션만 검수를 거쳐 학습 파일에 넣는다.
 
+**[데이터셋별 작업 공간](docs/datasets.md)** 에 입력, 모델·언어 설정, 프롬프트 버전과 생성 결과를 분리한다. **[프롬프트 자동 최적화](docs/optimizer.md)** 는 개발용 데이터로 생성 지시문을 개선하고 별도 검증을 통과한 버전을 저장한다. [Luna 실험 결과](examples/optimizer/luna.json)에서 실제 후보와 점수를 볼 수 있다.
+
 | 생성 모드 | 사용 방법 |
 |---|---|
 | [`reference` 조건부 생성](docs/conditioned.md) | 정답과 선택 힌트로 풀이를 만들거나, 필수 사실과 경계 상자를 반영해 캡션을 만든다. 검수기는 원본과 후보를 대조하고 캡션의 필수 요소를 따로 확인한다. |
@@ -26,6 +28,19 @@ uv run python examples/offline.py --output runs/first-demo
 ```
 
 오프라인 예제는 [원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 입력하고 고정된 HTTP 응답을 사용한다. `runs/first-demo`에서 SFT 2건과 캡션 5건을 확인할 수 있다. 재실행할 때는 새 출력 폴더를 선택한다.
+
+## 여러 데이터셋 관리하기
+
+[도형 풀이, 사진 캡션, 문서 혼합 예제](datasets/README.md)를 로컬에 준비한다. 아래 명령은 모델을 호출하지 않는다.
+
+```sh
+uv run python datasets/create_examples.py
+uv run vlm-curator dataset list
+uv run vlm-curator dataset check datasets/diagram-sft
+uv run vlm-curator optimize datasets/diagram-sft --target solve --plan
+```
+
+새 데이터셋은 `uv run vlm-curator dataset init datasets/my-project --kind mixed`로 만든다. `--kind`는 `sft`, `caption`, `mixed` 중에서 선택한다. [실행 가이드](docs/datasets.md)에서 사용자 데이터 배치와 실행 방법을 확인한다.
 
 ## 실제 모델로 실행하기
 

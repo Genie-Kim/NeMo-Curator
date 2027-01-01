@@ -1,0 +1,127 @@
+"""Workspace-aware CLI. Explicit names keep data production and tuning outputs separate."""
+
+import argparse
+from pathlib import Path
+
+from ..config import Config
+from ..optimizer.engine import Experiment, SearchSettings
+from ..optimizer.registry import Registry, named_path
+from ..pipeline.runner import run, show_progress, validate
+from .status import status
+from .workspace import Dataset, create
+
+
+def select_profile(config: Config, profile: str | None) -> None:
+    if profile is None:
+        return
+    selected = [p for p in config.pipeline.profiles if p.name == profile]
+    if not selected:
+        raise ValueError(f"Unknown profile: {profile}")
+    config.pipeline.profiles = selected
+
+
+def register(commands, positive) -> None:
+    dataset = commands.add_parser(
+        "dataset", help="manage per-dataset inputs, runs and prompt versions"
+    )
+    actions = dataset.add_subparsers(dest="action", required=True)
+    listing = actions.add_parser("list", help="list workspaces under a directory")
+    listing.add_argument("root", nargs="?", default=Path("datasets"), type=Path)
+    init = actions.add_parser("init", help="create an empty dataset workspace")
+    init.add_argument("root", type=Path)
+    init.add_argument("--kind", choices=("mixed", "sft", "caption"), default="mixed")
+    init.add_argument("--config", type=Path, help="copy endpoint, prompt and profile settings")
+    activate = actions.add_parser(
+        "activate", help="select a validated snapshot or roll back to base"
+    )
+    activate.add_argument("root", type=Path)
+    activate.add_argument("version")
+    versions = actions.add_parser("versions", help="list prompt snapshots")
+    versions.add_argument("root", type=Path)
+    overview = actions.add_parser("status", help="summarize runs, experiments and prompt versions")
+    overview.add_argument("root", type=Path)
+    check = actions.add_parser(
+        "check", help="validate splits and count planned jobs without inference"
+    )
+    generate = actions.add_parser("run", help="generate training rows for this dataset")
+    optimize = commands.add_parser(
+        "optimize", help="search teacher prompts on dev and verify on holdout"
+    )
+    for action in (check, generate, optimize):
+        action.add_argument("root", type=Path)
+        action.add_argument("--version", help="default: active prompt version")
+        action.add_argument("--profile", help="restrict to a named language and length profile")
+    generate.add_argument("--name", required=True, help="run directory name under runs/")
+    generate.add_argument("--limit", type=positive)
+    generate.add_argument("--workers", type=positive)
+    generate.add_argument("--resume", action="store_true")
+    optimize.add_argument("--name", help="new experiment and potential version name")
+    optimize.add_argument("--target", choices=("solve", "caption"), required=True)
+    optimize.add_argument(
+        "--plan", action="store_true", help="show a call budget estimate without inference"
+    )
+    for key in ("generations", "population", "max-calls", "repeats"):
+        optimize.add_argument("--" + key, type=positive)
+    optimize.add_argument("--seed", type=int)
+
+
+def dispatch(args: argparse.Namespace) -> dict:
+    if args.command == "optimize":
+        dataset = Dataset(args.root)
+        settings = SearchSettings.load(
+            dataset.optimizer_path,
+            generations=args.generations,
+            population=args.population,
+            repeats=args.repeats,
+            seed=args.seed,
+            max_calls=args.max_calls,
+        )
+        experiment = Experiment(
+            dataset, args.target, settings, profile=args.profile, version=args.version
+        )
+        return experiment.execute(args.name, plan_only=args.plan)
+    if args.action == "list":
+        datasets = []
+        for path in sorted(args.root.glob("*/dataset.toml")):
+            dataset = Dataset(path.parent)
+            datasets.append(
+                {"path": str(path.parent), "kind": dataset.kind, "active": Registry(dataset).active}
+            )
+        return {"datasets": datasets}
+    if args.action == "init":
+        ds = create(args.root, kind=args.kind, config=args.config)
+        return {"path": str(ds.root), "kind": ds.kind}
+    ds = Dataset(args.root)
+    registry = Registry(ds)
+    if args.action == "status":
+        return status(ds)
+    if args.action == "versions":
+        return registry.list()
+    if args.action == "activate":
+        return registry.activate(args.version)
+    version = args.version or registry.active
+    config, prompts = registry.load(version)
+    select_profile(config, args.profile)
+    counts = ds.check_splits()
+    if args.action == "check":
+        SearchSettings.load(ds.optimizer_path)
+        jobs = {
+            split: validate(config, ds.manifest(split), prompts=prompts)["jobs"]
+            for split, size in counts.items()
+            if size
+        }
+        return {"kind": ds.kind, "version": version, "rows": counts, "jobs": jobs}
+    if not counts["train"]:
+        raise ValueError("Add input rows to data/train.jsonl first")
+    if args.workers:
+        config.pipeline.workers = args.workers
+    return run(
+        config,
+        ds.manifest("train"),
+        named_path(ds.runs, args.name),
+        resume=args.resume,
+        limit=args.limit,
+        progress=show_progress,
+        prompts=prompts,
+        prompt_version=version,
+    )

@@ -9,6 +9,7 @@ from pathlib import Path
 from .backend import BackendError
 from .compare import compare
 from .config import Config
+from .datasets import cli as dataset_cli
 from .leakage import measure, worksheet
 from .pipeline.runner import run, show_progress, validate
 from .recipe import Prompts
@@ -58,6 +59,7 @@ def parser() -> argparse.ArgumentParser:
     diff.add_argument(
         "--changes", type=Path, help="write changed attempts side by side to a new JSONL file"
     )
+    dataset_cli.register(commands, positive)
     return cli
 
 
@@ -65,14 +67,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         if args.command == "prompts":
-            templates = Prompts(
+            prompts = Prompts(
                 conditioning=args.conditioning, blind_retry=args.blind_retry, profiled=args.profiles
-            ).templates
-            args.output.mkdir(parents=True)
-            for key, text in templates.items():
-                (args.output / f"{key}.txt").write_text(text + "\n", encoding="utf-8")
+            )
+            prompts.save(args.output)
             return 0
-        if args.command == "compare":
+        if args.command in ("dataset", "optimize"):
+            result = dataset_cli.dispatch(args)
+        elif args.command == "compare":
             result = compare(args.baseline, args.variant, args.changes)
         elif args.command == "leakage":
             result = (
@@ -82,11 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             config = Config.load(args.config)
-            if args.profile:
-                selected = [p for p in config.pipeline.profiles if p.name == args.profile]
-                if not selected:
-                    raise ValueError(f"Unknown profile: {args.profile}")
-                config.pipeline.profiles = selected
+            dataset_cli.select_profile(config, args.profile)
             if args.prompt_dir:
                 config.pipeline.prompt_dir = args.prompt_dir.resolve()
             if args.command == "validate":
@@ -108,7 +106,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        print("Interrupted. Use --resume to continue this run.", file=sys.stderr)
+        if args.command == "optimize":
+            print(
+                "Search interrupted. Start a new experiment with a different --name.",
+                file=sys.stderr,
+            )
+        else:
+            print("Interrupted. Use --resume to continue this run.", file=sys.stderr)
         return 130
 
 

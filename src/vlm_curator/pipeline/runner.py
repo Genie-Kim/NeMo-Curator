@@ -79,8 +79,10 @@ def _schedule(
         raise BackendError(f"{halt} Check failed.jsonl before resuming.")
 
 
-def validate(config: Config, source: Path, *, limit: int | None = None) -> dict:
-    prompts = Prompts.from_settings(config.pipeline)
+def validate(
+    config: Config, source: Path, *, limit: int | None = None, prompts: Prompts | None = None
+) -> dict:
+    prompts = prompts or Prompts.from_settings(config.pipeline)
     root = config.pipeline.image_root or source.resolve().parent
     # SQLite's empty filename creates a temporary, automatically removed on-disk database.
     with closing(sqlite3.connect("")) as db:
@@ -97,11 +99,16 @@ def run(
     resume: bool = False,
     backend: Backend | None = None,
     progress: Callable[[int, int], None] | None = None,
+    prompts: Prompts | None = None,
+    expected_input: str | None = None,
+    prompt_version: str | None = None,
 ) -> dict:
     """Execute a manifest. Caller owns a supplied backend; otherwise connections are managed here."""
-    prompts = Prompts.from_settings(config.pipeline)
+    prompts = prompts or Prompts.from_settings(config.pipeline)
     root = config.pipeline.image_root or source.resolve().parent
     with checkpoint(output, source, root, config, prompts, limit, resume) as (db, meta):
+        if expected_input and meta["input_sha256"] != expected_input:
+            raise ValueError("Input changed during the experiment")
         runtime = {
             role: getattr(config, role).model_dump(include={"timeout", "retries", "api_key_env"})
             for role in ("teacher", "judge")
@@ -110,6 +117,7 @@ def run(
             output / "run.json",
             {
                 **meta,
+                **({"prompt_version": prompt_version} if prompt_version else {}),
                 "workers": config.pipeline.workers,
                 "failure_limit": config.pipeline.failure_limit,
                 "transport": runtime,

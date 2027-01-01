@@ -1,0 +1,4 @@
+# Reproducible workspaces from create_examples.py. User-created projects are separate.
+/diagram-sft/
+/image-caption/
+/document-mixed/

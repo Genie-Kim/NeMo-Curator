@@ -8,8 +8,9 @@ import unicodedata
 from decimal import Decimal, DecimalException
 from pathlib import Path
 from string import Template
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .config import Conditioning, PipelineSettings
 from .models import Sample
@@ -72,6 +73,9 @@ class ConditionReview(_Response):
     reason: str
 
 
+_GUIDANCE = TypeAdapter(dict[Literal["solve", "caption"], dict[str, str]])
+
+
 class Prompts:
     """Load and validate the whole prompt set before issuing any model requests."""
 
@@ -109,6 +113,7 @@ class Prompts:
         profiled: bool = False,
     ):
         reference = conditioning == "reference"
+        self.review_schema: type[Review] = StandaloneReview if reference else Review
         fields = self._reference_fields if reference else self._fields
         if blind_retry:
             if not reference:
@@ -149,6 +154,21 @@ class Prompts:
             if missing := required - keys:
                 raise ValueError(f"{path}: missing placeholders {sorted(missing)}")
             self.templates[operation] = text
+        guidance = directory / "guidance.json"
+        self.guidance = {}
+        if guidance.is_file():
+            self.set_guidance(_GUIDANCE.validate_json(guidance.read_bytes(), strict=True))
+
+    def set_guidance(self, guidance: dict) -> None:
+        """Fingerprint task-specific additions alongside the immutable base templates."""
+        self.guidance = _GUIDANCE.validate_python(guidance, strict=True)
+        self.templates["guidance"] = json.dumps(self.guidance, ensure_ascii=False, sort_keys=True)
+
+    def save(self, directory: Path) -> None:
+        directory.mkdir(parents=True)
+        for name, text in self.templates.items():
+            filename = "guidance.json" if name == "guidance" else f"{name}.txt"
+            (directory / filename).write_text(text + "\n", encoding="utf-8")
 
     def render(
         self,
@@ -177,7 +197,14 @@ class Prompts:
                 )
                 .rstrip()
             )
-        return Template(self.templates[operation]).substitute(values) + suffix
+        # Teacher-only additions are plain text. Never interpolate them or include them
+        # in a judge request or an independent blind retry.
+        instructions = self.guidance.get(operation, {})
+        additions = [instructions.get("*")]
+        if profile:
+            additions.append(instructions.get(profile.name))
+        base = Template(self.templates[operation]).substitute(values)
+        return "\n\n".join([base, *(part for part in additions if part)]) + suffix
 
 
 _HIDDEN = re.compile(r"<\s*/?\s*\|?(?:think|thinking|analysis|reasoning)\b", re.IGNORECASE)

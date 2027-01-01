@@ -7,6 +7,9 @@
 | 대상 | 모듈 |
 |---|---|
 | 명령행 옵션과 실행 설정 | [cli.py](../src/vlm_curator/cli.py), [config.py](../src/vlm_curator/config.py), [local.toml](../configs/local.toml) |
+| 데이터셋 생성, 상태, 분할 중복 검사 | [datasets](../src/vlm_curator/datasets), [작업 공간 테스트](../tests/test_datasets.py) |
+| 최적화 계획, 후보 선택, 버전 관리 | [engine.py](../src/vlm_curator/optimizer/engine.py), [search.py](../src/vlm_curator/optimizer/search.py), [registry.py](../src/vlm_curator/optimizer/registry.py) |
+| 평가 척도와 제안 검증 | [evaluators](../src/vlm_curator/optimizer/evaluators), [strategies](../src/vlm_curator/optimizer/strategies), [통합 테스트](../tests/test_optimizer.py) |
 | 입력 데이터 규격과 이미지 처리 | [models.py](../src/vlm_curator/models.py), [media.py](../src/vlm_curator/pipeline/media.py) |
 | 작업 분리와 중복, 분할 충돌 검사 | [manifest.py](../src/vlm_curator/pipeline/manifest.py) |
 | 프롬프트, 모델 응답 형식과 정답 비교 | [prompts/v1](../src/vlm_curator/prompts/v1), [recipe.py](../src/vlm_curator/recipe.py) |
@@ -26,6 +29,8 @@
 5. 작업자가 생성한 결과는 주 스레드만 SQLite에 쓴다. 처리 중에는 작업 목록을 일정 개수씩 읽고, 출력 시에도 한 행씩 순회한다. 학습 파일에는 검증된 설명과 답 또는 캡션만 사용한다. 검수 사유와 개별 후보의 내부 필드는 감사 파일에 남긴다.
 
 ## 새 모델 연결
+
+최적화의 `propose` 요청에는 이미지가 없다. 새 제안 방식은 [Proposer](../src/vlm_curator/optimizer/search.py)의 호출 규약에 맞춰 `Experiment.execute(proposer=...)`에 전달한다. 외부 탐색 도구와 연결해도 채점과 버전 등록 조건은 유지한다. 제안 모델을 호출할 때는 전달받은 백엔드를 사용해야 호출 예산에 포함된다. 독립 검수의 원문이나 비공개 입력을 후보 생성에 넣지 않는다.
 
 `Backend.generate(Request) -> dict`를 구현하고 `runner.open_backend`에 등록한다. 정답을 담은 `Sample` 전체를 전달하지 않는다. `Request`에는 역할, 작업 이름, 렌더링된 프롬프트, 순서 있는 이미지, 응답 스키마, 선택적인 `reasoning_effort`가 있다. 요청 하나에서 별도 병렬 처리를 시작하면 동시성 상한이 깨질 수 있다. 로그에 원본 HTTP 본문과 인증 값을 기록하지 않는다.
 

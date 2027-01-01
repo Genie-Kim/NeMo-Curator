@@ -85,3 +85,27 @@ def test_natural_luna_release_has_verified_provenance():
                 assert prompt["content"][-1]["text"] == src["question"]
                 assert answer["content"].splitlines()[-1] == src["gold_answer"]
     assert seen == provenance.keys()
+
+
+def test_demo_workspaces_are_isolated_and_reproducible(tmp_path):
+    from vlm_curator.datasets import Dataset
+    from vlm_curator.optimizer import Experiment, SearchSettings
+
+    module = runpy.run_path(str(ROOT / "datasets/create_examples.py"))
+    build = module["build"]
+    build(tmp_path)
+    for name, task, cap in (
+        ("diagram-sft", "solve", 9),
+        ("image-caption", "caption", 13),
+        ("document-mixed", "solve", 9),
+        ("document-mixed", "caption", 13),
+    ):
+        ds = Dataset(tmp_path / name)
+        assert ds.check_splits() == {"train": 1, "dev": 1, "holdout": 1}
+        plan = Experiment(ds, task, SearchSettings()).execute(plan_only=True)
+        assert plan["minimum_calls"] == cap
+    marker = tmp_path / "diagram-sft/prompts/base/solve.txt"
+    marker.write_text("local edit")
+    build(tmp_path)
+    assert marker.read_text() == "local edit"
+    assert "local edit" not in (tmp_path / "document-mixed/prompts/base/solve.txt").read_text()

@@ -1,0 +1,91 @@
+"""Portable defaults and a TOML snapshot of the validated pipeline settings."""
+
+import json
+
+from ..config import Config, Endpoint, PipelineSettings
+
+OPTIMIZER = """generations = 2
+population = 3
+# repeats = 2
+max_calls = 300
+seed = 42
+"""
+
+IGNORE = """/data/
+/runs/
+/experiments/
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+private*.toml
+"""
+
+README = """# 데이터셋 작업 공간
+
+1. `pipeline.toml`에서 모델 이름과 서버 주소를 확인합니다. 인증이 필요하면
+   `api_key_env`에 키가 저장된 환경 변수 이름을 적습니다.
+2. 원본 이미지는 `data/images/`에 두고 `data/train.jsonl`, `data/dev.jsonl`,
+   `data/holdout.jsonl`에 한 줄당 샘플 한 개를 기록합니다. 예를 들어 이미지 경로는
+   `"images/figure.png"`입니다. 내려받은 작업 공간에 이 파일들이 없으면 새로 만드세요.
+3. 각 샘플에는 고유한 `sample_id`와 이미지 1~2개의 경로를 담은 `images`가 필요합니다.
+   풀이용으로는 `question`과 `gold_answer`를 짝지어 넣고 필요하면 `hints`를 더합니다.
+   조건부 캡션의 필수 사실은 `caption_conditions`에 기록합니다.
+4. 같은 이미지와 같은 `source_id`의 샘플은 한 파일에 모읍니다. 개발용 `dev`로
+   프롬프트를 조정하고 `holdout`은 최종 평가용으로 분리합니다.
+5. `prompts/base/`에서 프롬프트를 편집하고 `prompts/versions/`에 버전을 보관합니다.
+   최적화 예산은 `optimizer.toml`에서 설정합니다.
+
+학습 데이터 생성 결과는 `runs/`, 실험 기록은 `experiments/`에 보관합니다.
+`data/`와 두 결과 폴더는 비공개 자료를 포함할 수 있어 Git에서 기본적으로 제외합니다.
+"""
+
+
+def default_config() -> Config:
+    return Config(
+        pipeline=PipelineSettings(
+            conditioning="reference", workers=10, captions=["dense", "comparative"]
+        ),
+        teacher=Endpoint(
+            base_url="http://127.0.0.1:8000/v1",
+            model="teacher-vlm",
+            temperature=0.6,
+            max_tokens=4096,
+            timeout=180,
+        ),
+        judge=Endpoint(base_url="http://127.0.0.1:8001/v1", model="judge-vlm"),
+    )
+
+
+def scope(settings: PipelineSettings, kind: str) -> None:
+    settings.sft = kind != "caption"
+    if kind == "sft":
+        settings.captions = []
+    elif not settings.captions:
+        settings.captions = ["dense", "comparative"]
+
+
+def _value(value: object) -> str:
+    # The config schema has only JSON scalars, arrays and nested inline tables.
+    if isinstance(value, dict):
+        return "{ " + ", ".join(f"{_value(k)} = {_value(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_value, value)) + "]"
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).replace("\x7f", "\\u007f")
+
+
+def pipeline_toml(config: Config) -> str:
+    """Rebase paths and preserve profiles, discarding unrelated source comments."""
+    data = config.model_dump(mode="json", exclude_none=True)
+    pipeline = data["pipeline"]
+    pipeline.update(image_root="data", prompt_dir="prompts/base")
+    profiles = pipeline.pop("profiles")
+
+    def section(header, values):
+        return "\n".join([header, *(f"{k} = {_value(v)}" for k, v in values.items())])
+
+    sections = [section("[pipeline]", pipeline)]
+    sections.extend(section("[[pipeline.profiles]]", p) for p in profiles)
+    sections.extend(section(f"[{role}]", data[role]) for role in ("teacher", "judge"))
+    return "\n\n".join(sections) + "\n"
