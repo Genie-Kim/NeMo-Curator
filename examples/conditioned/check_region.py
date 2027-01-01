@@ -15,9 +15,8 @@ ROOT = Path(__file__).resolve().parent
 
 
 def check_region():
-    config = Config.load(ROOT.parents[1] / "configs/conditioned-luna.toml")
-    data = (ROOT / "samples.jsonl").read_text(encoding="utf-8").splitlines()
-    sample = Sample.model_validate_json(data[1])
+    config = Config.load(ROOT.parents[1] / "configs/conditioned-luna-captions.toml")
+    sample = Sample.model_validate_json((ROOT / "samples-caption.jsonl").read_bytes())
     caption = Caption(
         text=json.loads((ROOT / "pretrain.jsonl").read_text(encoding="utf-8"))["text"]
     )
