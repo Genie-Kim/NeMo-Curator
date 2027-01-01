@@ -76,6 +76,15 @@ class ConditionReview(_Response):
 _GUIDANCE = TypeAdapter(dict[Literal["solve", "caption"], dict[str, str]])
 
 
+class TemplateError(ValueError):
+    """Keep invalid input out of UI errors while retaining CLI diagnostics."""
+
+    def __init__(self, operation: str, message: str, missing: set[str] | None = None):
+        super().__init__(message)
+        self.operation = operation
+        self.missing = sorted(missing or ())
+
+
 class Prompts:
     """Load and validate the whole prompt set before issuing any model requests."""
 
@@ -96,13 +105,32 @@ class Prompts:
     }
 
     @classmethod
-    def from_settings(cls, settings: PipelineSettings) -> Prompts:
+    def from_settings(
+        cls, settings: PipelineSettings, *, templates: dict[str, str] | None = None
+    ) -> Prompts:
         return cls(
             settings.prompt_dir,
             conditioning=settings.conditioning,
             blind_retry=settings.blind_retry,
             profiled=bool(settings.profiles),
+            templates=templates,
         )
+
+    @classmethod
+    def fields(cls, conditioning: Conditioning, blind_retry: bool) -> dict:
+        """Editable placeholder contract, including the currently dormant profile."""
+        reference = conditioning == "reference"
+        fields = dict(cls._reference_fields if reference else cls._fields)
+        if blind_retry:
+            if not reference:
+                raise ValueError("blind_retry requires reference conditioning")
+            fields["retry_solve"] = cls._fields["solve"]
+            fields["retry_caption"] = ({"kind"}, {"image_count", "attempt"})
+        fields["profile"] = ({"field", "language", "terms", "length", "term_map"}, {"feedback"})
+        for name in fields.keys() & {"solve", "retry_solve", "caption", "retry_caption"}:
+            required, optional = fields[name]
+            fields[name] = required, optional | {"response_language", "brief"}
+        return fields
 
     def __init__(
         self,
@@ -111,62 +139,71 @@ class Prompts:
         conditioning: Conditioning = "blind",
         blind_retry: bool = False,
         profiled: bool = False,
+        templates: dict[str, str] | None = None,
     ):
         reference = conditioning == "reference"
         self.review_schema: type[Review] = StandaloneReview if reference else Review
-        fields = self._reference_fields if reference else self._fields
-        if blind_retry:
-            if not reference:
-                raise ValueError("blind_retry requires reference conditioning")
-            fields = {
-                **fields,
-                "retry_solve": self._fields["solve"],
-                "retry_caption": ({"kind"}, {"image_count", "attempt"}),
-            }
+        fields = self.fields(conditioning, blind_retry)
         root = Path(__file__).with_name("prompts")
         directory = directory or root / ("reference" if reference else "v1")
-        if profiled:
-            fields = {
-                **fields,
-                "profile": ({"field", "language", "terms", "length", "term_map"}, {"feedback"}),
-            }
+        # Preserve the original language variables for editing and future profiles.
+        # Keep the effective templates separate for checkpoint compatibility.
+        self.source_templates: dict[str, str] = {}
         self.templates: dict[str, str] = {}
         for operation, (required, optional) in fields.items():
             path = directory / f"{operation}.txt"
-            if operation == "profile" and not path.exists():
+            if templates is None and operation == "profile" and not path.exists():
                 path = root / "profile.txt"
-            text = path.read_text(encoding="utf-8").strip()
+            text = (
+                templates[operation] if templates is not None else path.read_text(encoding="utf-8")
+            )
+            text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+            self.source_templates[operation] = text
+            if operation == "profile" and not profiled and templates is None:
+                continue
             if operation in {"solve", "retry_solve", "caption", "retry_caption"}:
                 # Resolve legacy defaults before hashing so old checkpoints still match.
                 text = text.replace("${brief}", "" if profiled else "짧은 ")
-                if profiled:
-                    optional = optional | {"response_language"}
-                else:
+                if not profiled:
                     text = text.replace(
                         "${response_language}", self._default_language.get(operation, "한국어")
                     )
             template = Template(text)
             if not template.is_valid():
-                raise ValueError(f"{path}: invalid placeholder. Escape literal $ with $$.")
+                raise TemplateError(
+                    operation, f"{path}: invalid placeholder. Escape literal $ with $$."
+                )
             keys = set(template.get_identifiers())
             if unknown := keys - required - optional:
-                raise ValueError(f"{path}: unknown placeholders {sorted(unknown)}")
+                raise TemplateError(operation, f"{path}: unknown placeholders {sorted(unknown)}")
             if missing := required - keys:
-                raise ValueError(f"{path}: missing placeholders {sorted(missing)}")
-            self.templates[operation] = text
+                raise TemplateError(
+                    operation, f"{path}: missing placeholders {sorted(missing)}", missing
+                )
+            if operation != "profile" or profiled:
+                self.templates[operation] = text
         guidance = directory / "guidance.json"
         self.guidance = {}
-        if guidance.is_file():
+        if templates is not None:
+            if "guidance" in templates:
+                self.set_guidance(_GUIDANCE.validate_json(templates["guidance"], strict=True))
+        elif guidance.is_file():
             self.set_guidance(_GUIDANCE.validate_json(guidance.read_bytes(), strict=True))
 
     def set_guidance(self, guidance: dict) -> None:
         """Fingerprint task-specific additions alongside the immutable base templates."""
         self.guidance = _GUIDANCE.validate_python(guidance, strict=True)
         self.templates["guidance"] = json.dumps(self.guidance, ensure_ascii=False, sort_keys=True)
+        self.source_templates["guidance"] = self.templates["guidance"]
 
-    def save(self, directory: Path) -> None:
+    def check_scopes(self, profiles: list[Profile]) -> None:
+        allowed = {"*", *(profile.name for profile in profiles)}
+        if any(set(scopes) - allowed for scopes in self.guidance.values()):
+            raise ValueError("Prompt snapshot references a missing profile")
+
+    def save(self, directory: Path, *, source: bool = False) -> None:
         directory.mkdir(parents=True)
-        for name, text in self.templates.items():
+        for name, text in (self.source_templates if source else self.templates).items():
             filename = "guidance.json" if name == "guidance" else f"{name}.txt"
             (directory / filename).write_text(text + "\n", encoding="utf-8")
 
@@ -180,6 +217,7 @@ class Prompts:
     ) -> str:
         # One substitution pass keeps dollar signs and braces inside input data literal.
         suffix = ""
+        values["brief"] = "" if "profile" in self.templates else "짧은 "
         values["response_language"] = self._default_language.get(operation, "한국어")
         if profile and operation != "judge_conditions":
             kind = str(values.get("kind", "sft"))

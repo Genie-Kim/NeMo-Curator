@@ -1,6 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import { Play, Square, RotateCw } from 'lucide-react'
-import { type Dataset, type Run, api, datasetUrl, pageUrl, framework, busy } from './api'
+import {
+  type Dataset,
+  type Run,
+  api,
+  datasetUrl,
+  pageUrl,
+  framework,
+  busy,
+  enc,
+  useData,
+} from './api'
+import { type Recipe } from './editor-api'
 import { Dialog, Notice, Select } from './ui'
 
 export type Action = { type: 'start' | 'stop' | 'resume'; dataset?: string; run?: Run }
@@ -36,11 +47,21 @@ export function Controls({
   const [name, setName] = useState(run?.name || defaultName)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [selected, setSelected] = useState('')
+  const version = selected || ds?.active || ''
+  const override = type === 'start' && !!ds && version !== ds.active
+  const recipe = useData<Recipe>(override ? datasetUrl(id) + '/recipe?version=' + enc(version) : '')
+  const config = resume ? run?.config || ds?.config : override ? recipe.data?.settings : ds?.config
+  const models = new Set(
+    (ds?.config?.pipeline.sft ? ['solve'] : [])
+      .concat(ds?.config?.pipeline.captions.length ? ['caption'] : [])
+      .map((stage) => config?.pipeline.node_models?.[stage]?.model || config?.teacher.model),
+  )
   const title = stopping ? '생성 중지' : resume ? '생성 재개' : '생성 시작'
   const Icon = stopping ? Square : resume ? RotateCw : Play
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (pending || (!stopping && ds?.backend_issue)) return
+    if (pending || (!stopping && (!config || ds?.backend_issue))) return
     const data = new FormData(e.currentTarget)
     const options = stopping
       ? { name }
@@ -76,7 +97,14 @@ export function Controls({
         {type === 'start' ? (
           <label>
             데이터셋
-            <Select value={id} onChange={(e) => setId(e.target.value)} required>
+            <Select
+              value={id}
+              onChange={(e) => {
+                setId(e.target.value)
+                setSelected('')
+              }}
+              required
+            >
               {datasets
                 .filter((d) => d.name === id || available.includes(d))
                 .map((d) => (
@@ -98,9 +126,11 @@ export function Controls({
           ds?.config && (
             <div key={id} className="fields">
               <p className="muted">
-                {framework(ds.config.pipeline.backend)} · {ds.config.teacher.model}
+                {framework(ds.config.pipeline.backend)} ·{' '}
+                {config ? [...models].join(' / ') : '불러오는 중…'}
               </p>
               {ds.backend_issue && <Notice error>{ds.backend_issue}</Notice>}
+              {recipe.error && <Notice error>{recipe.error}</Notice>}
               {resume ? (
                 <Notice>
                   대기 및 실패 작업만 다시 실행합니다. 원래 실행의 입력과 프롬프트 설정이 일치해야
@@ -125,7 +155,8 @@ export function Controls({
                   <input
                     type="number"
                     name="workers"
-                    defaultValue={run?.workers || ds.config.pipeline.workers}
+                    key={version + (config ? '-ready' : '')}
+                    defaultValue={run?.workers || config?.pipeline.workers}
                     min={1}
                     max={128}
                     required
@@ -140,8 +171,12 @@ export function Controls({
               {!resume && (
                 <div className="pair">
                   <label>
-                    프롬프트 버전
-                    <Select name="version" defaultValue={ds.active}>
+                    파이프라인 버전
+                    <Select
+                      name="version"
+                      value={version}
+                      onChange={(e) => setSelected(e.target.value)}
+                    >
                       {ds.versions.map((v) => (
                         <option value={v} key={v}>
                           {v}
@@ -152,9 +187,9 @@ export function Controls({
                   </label>
                   <label>
                     출력 프로필
-                    <Select name="profile">
+                    <Select key={version} name="profile">
                       <option value="">설정 기본값</option>
-                      {ds.config.pipeline.profiles?.map((p) => (
+                      {config?.pipeline.profiles?.map((p) => (
                         <option key={p.name}>{p.name}</option>
                       ))}
                     </Select>
@@ -179,7 +214,7 @@ export function Controls({
           <button
             className={stopping ? 'danger' : 'primary'}
             type="submit"
-            disabled={pending || (!stopping && (!ds?.config || !!ds?.backend_issue))}
+            disabled={pending || (!stopping && (!config || !!ds?.backend_issue))}
           >
             <Icon size={15} />
             {pending ? '요청 중…' : title}

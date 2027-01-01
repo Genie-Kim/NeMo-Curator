@@ -26,6 +26,7 @@ import {
   Maximize2,
   X,
   Settings2,
+  PencilLine,
   type LucideIcon,
 } from 'lucide-react'
 import { type Config, type Run, type Model, label, num, framework } from './api'
@@ -46,7 +47,7 @@ type Step = {
   left: boolean
   right: boolean
 }
-type Card = Node<{ step: Step; count: number }, 'step'>
+type Card = Node<{ step: Step; count: number; changed?: boolean }, 'step'>
 function StepCard({ data, selected }: NodeProps<Card>) {
   const { step: s, count } = data
   return (
@@ -57,6 +58,7 @@ function StepCard({ data, selected }: NodeProps<Card>) {
           <s.icon size={17} />
         </span>
         <b>{s.title}</b>
+        {data.changed && <em className="changed-dot" aria-label="수정됨" />}
       </div>
       <div className="node-body">
         <p>{s.hint}</p>
@@ -146,13 +148,16 @@ function recipe(config: Config, run?: Run | null) {
     if (qa ? !p.sft : !caption) continue
     const op = qa ? 'solve' : 'caption',
       judge = qa ? 'judge_solution' : 'judge_caption',
+      teacherModel = p.node_models?.[op] || config.teacher,
+      judgeModel = p.node_models?.[judge] || config.judge,
+      conditionsModel = p.node_models?.judge_conditions || config.judge,
       y = mixed ? (qa ? -109 : 109) : 0
     const generate = add(
       op,
       qa ? 'solve' : 'caption',
       qa ? Sparkles : Image,
       label(op),
-      config.teacher.model,
+      teacherModel.model,
       'Teacher',
       ref
         ? qa
@@ -162,7 +167,7 @@ function recipe(config: Config, run?: Run | null) {
       1,
       y,
       [first],
-      config.teacher,
+      teacherModel,
       p.blind_retry ? 'retry_' + op : undefined,
     )
     const check = add(
@@ -188,14 +193,14 @@ function recipe(config: Config, run?: Run | null) {
       'judge',
       ScanSearch,
       label(judge),
-      config.judge.model,
+      judgeModel.model,
       'Judge',
       '정답과 힌트를 숨긴 상태에서 이미지와 생성 후보를 대조합니다. 시각적 근거, 논리와 질문 충족 여부를 확인합니다.' +
         (ref ? ' 독립적인 서술인지, 주어진 조건을 언급했는지도 검사합니다.' : ''),
       3,
       y,
       [check],
-      config.judge,
+      judgeModel,
     )
     ends.push(
       !qa && ref
@@ -204,13 +209,13 @@ function recipe(config: Config, run?: Run | null) {
             'judge',
             ClipboardCheck,
             '조건 검수',
-            config.judge.model,
+            conditionsModel.model,
             'Judge',
             '캡션에 들어가야 할 사실이 이미지와 일치하는지, 위치와 필수 내용이 정확한지 따로 확인합니다.',
             4,
             y,
             [inspect],
-            config.judge,
+            conditionsModel,
           )
         : inspect,
     )
@@ -234,11 +239,13 @@ function StepDetail({
   templates,
   run,
   close,
+  edit,
 }: {
   step: Step
   templates: Record<string, string>
   run?: Run | null
   close: () => void
+  edit?: () => void
 }) {
   const [op, set] = useState(s.stage)
   const guidance = templates.guidance ? JSON.parse(templates.guidance)[op] : null
@@ -276,6 +283,12 @@ function StepDetail({
         )}
       </div>
       <p>{s.explanation}</p>
+      {edit && s.stage !== 'exporting' && (
+        <button onClick={edit}>
+          <PencilLine size={16} />
+          활성 버전에서 이 노드 편집
+        </button>
+      )}
       {prompt && (
         <>
           <div className="between">
@@ -326,15 +339,26 @@ export function Flow({
   config,
   templates,
   run,
+  edit,
+  select,
+  changed,
 }: {
   config: Config
   templates: Record<string, string>
   run: Run | null
+  edit?: (id: string) => void
+  select?: (id: string) => void
+  changed?: Set<string>
 }) {
   const [large, setLarge] = useState(false)
   const [branch, setBranch] = useState('solve')
   const [id, setId] = useState('')
-  const { steps, edges } = useMemo(() => recipe(config, run), [config, run])
+  const pick = (node: string) => (select && node !== 'exporting' ? select(node) : setId(node))
+  const { steps, edges } = useMemo(() => {
+    const graph = recipe(config, run)
+    for (const node of graph.steps) node.data.changed = changed?.has(node.id)
+    return graph
+  }, [config, run, changed])
   const [nodes, setNodes, change] = useNodesState<Card>(steps)
   const [editor, setEditor] = useState<ReactFlowInstance<Card, Edge>>()
   const init = useCallback((i: ReactFlowInstance<Card, Edge>) => setEditor(i), [])
@@ -380,13 +404,21 @@ export function Flow({
             <i />
             <span>최대 {config.pipeline.candidates}회 시도</span>
           </div>
-          <button
-            className="bare"
-            aria-label={large ? '전체 화면 닫기' : '전체 화면'}
-            onClick={() => setLarge(!large)}
-          >
-            {large ? <X /> : <Maximize2 />}
-          </button>
+          <div className="actions flow-actions">
+            {edit && (
+              <button className="small" onClick={() => edit('')}>
+                <PencilLine size={15} />
+                파이프라인 편집
+              </button>
+            )}
+            <button
+              className="bare"
+              aria-label={large ? '전체 화면 닫기' : '전체 화면'}
+              onClick={() => setLarge(!large)}
+            >
+              {large ? <X /> : <Maximize2 />}
+            </button>
+          </div>
         </div>
         <div className="compact-steps">
           {mixed && (
@@ -405,7 +437,7 @@ export function Flow({
           {vertical.map(({ data: { step: s, count } }, i) => (
             <Fragment key={s.id}>
               {i > 0 && <ArrowDown size={20} />}
-              <button className={'node compact-step ' + s.group} onClick={() => setId(s.id)}>
+              <button className={'node compact-step ' + s.group} onClick={() => pick(s.id)}>
                 <span>
                   <s.icon size={18} />
                 </span>
@@ -416,6 +448,7 @@ export function Flow({
                   </small>
                 </div>
                 {count > 0 && <em>{count}건 처리 중</em>}
+                {changed?.has(s.id) && <em>수정됨</em>}
                 <ChevronRight size={15} />
               </button>
             </Fragment>
@@ -436,10 +469,10 @@ export function Flow({
             minZoom={0.32}
             maxZoom={2}
             onInit={init}
-            onNodeClick={(_, n) => setId(n.id)}
+            onNodeClick={(_, n) => pick(n.id)}
             onKeyDown={(e) => {
               const n = (e.target as HTMLElement).closest('.react-flow__node')
-              if (n && (e.key === 'Enter' || e.key === ' ')) setId(n.getAttribute('data-id') || '')
+              if (n && (e.key === 'Enter' || e.key === ' ')) pick(n.getAttribute('data-id') || '')
             }}
             zoomOnScroll={false}
             panOnScroll={false}
@@ -452,7 +485,9 @@ export function Flow({
         <div className="panel-foot">
           <span>
             <FileText size={15} />
-            노드를 선택하면 단계 설정과 프롬프트를 볼 수 있습니다.
+            {select
+              ? '노드를 선택해 수정하세요. 점이 표시된 노드는 변경된 설정을 사용합니다.'
+              : '노드를 선택하면 단계 설정과 프롬프트를 볼 수 있습니다.'}
           </span>
         </div>
       </section>
@@ -462,6 +497,14 @@ export function Flow({
           step={step}
           templates={templates}
           run={run}
+          edit={
+            edit
+              ? () => {
+                  setId('')
+                  edit(step.id)
+                }
+              : undefined
+          }
           close={() => setId('')}
         />
       )}

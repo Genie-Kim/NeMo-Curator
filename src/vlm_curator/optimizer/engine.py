@@ -73,6 +73,9 @@ class Experiment:
         self.registry = Registry(dataset)
         self.parent = version or self.registry.active
         config, self.base = self.registry.load(self.parent)
+        # A manual recipe pins the whole configuration, including profiles outside
+        # this trial. Legacy prompt-only lineages continue to follow pipeline.toml.
+        self.snapshot_config = config if "settings" in self.registry.metadata(self.parent) else None
         self.config = for_target(config, target, profile)
         self.target = target
         self.key = profile or "*"
@@ -212,7 +215,7 @@ class Experiment:
             write_json(root / "holdout/metrics.json", {"baseline": before, "finalist": after})
             if improves(after, before):
                 result.update(outcome="validated", version=name)
-                self.registry.publish(name, winner, result)
+                self.registry.publish(name, winner, result, config=self.snapshot_config)
         result["calls_used"] = meter.used
         write_json(root / "result.json", result)
         return result

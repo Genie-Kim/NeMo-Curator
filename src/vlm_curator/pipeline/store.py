@@ -97,6 +97,8 @@ def initialize(
         settings["pipeline"].pop("conditioning")
     if not config.pipeline.blind_retry:
         settings["pipeline"].pop("blind_retry")
+    if not config.pipeline.node_models:
+        settings["pipeline"].pop("node_models")
     if not config.pipeline.profiles:
         for key in ("profiles", "profile_mode", "profile_seed"):
             settings["pipeline"].pop(key)

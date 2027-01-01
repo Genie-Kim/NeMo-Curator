@@ -1,0 +1,245 @@
+import { useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight, Play } from 'lucide-react'
+import { enc, kindName, type Detail, useData } from './api'
+import { type Choice, type Draft, type TrialInput } from './editor-api'
+import { Empty, Notice, Pill, SearchBox, Select, Wait } from './ui'
+
+export function Thumbnail({ src, index }: { src: string; index: number }) {
+  const [broken, fail] = useState(false)
+  return broken ? (
+    <small>이미지 {index + 1} 미리보기 불가</small>
+  ) : (
+    <a href={src} target="_blank" rel="noreferrer">
+      <img alt={'입력 이미지 ' + (index + 1)} src={src} onError={() => fail(true)} />
+    </a>
+  )
+}
+
+export function imagePath(url: string, run: string | null, id: number, index: number) {
+  return url + '/choices/' + id + '/images/' + index + (run ? '?run=' + enc(run) : '')
+}
+
+const limit = 8
+export function TrialSample({
+  dataset,
+  url,
+  node,
+  draft,
+  submit,
+  pending,
+  demo,
+  error,
+}: {
+  dataset: Detail
+  url: string
+  node: string
+  draft: Draft
+  submit: (v: TrialInput) => void
+  pending: boolean
+  demo: boolean
+  error: string
+}) {
+  const runs = dataset.runs.filter((r) => r.total > 0)
+  const [run, source] = useState(runs.find((r) => r.name === dataset.run?.name)?.name || '')
+  const [config] = useState(() => dataset.config!.pipeline)
+  const solving = ['solve', 'check-solve', 'judge_solution'].includes(node)
+  const captioning = ['caption', 'judge_caption', 'judge_conditions', 'check-caption'].includes(
+    node,
+  )
+  const [kind, filter] = useState(solving ? 'sft' : captioning ? config.captions[0] : '')
+  const [query, search] = useState('')
+  const [q, setQ] = useState('')
+  const [offset, page] = useState(0)
+  const [id, pick] = useState(0)
+  const [baseline, compare] = useState(false)
+  const [profile, setProfile] = useState('')
+  const profiles = draft.settings.pipeline.profiles
+  const params = new URLSearchParams({ kind, q, offset: String(offset), limit: String(limit) })
+  if (run) params.set('run', run)
+  const { data, error: readError } = useData<{ items: Choice[]; more: boolean }>(
+    url + '/choices?' + params.toString(),
+  )
+  const job = data?.items.find((j) => j.id === id) || data?.items[0]
+  const model =
+    draft.settings.pipeline.node_models?.[job?.kind === 'sft' ? 'solve' : 'caption'] ||
+    draft.settings.teacher
+  const selected =
+    profile || profiles.find((p) => p.name === job?.profile)?.name || profiles[0]?.name || null
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(query), 240)
+    return () => clearTimeout(timer)
+  }, [query])
+  function reset(start = 0) {
+    page(start)
+    pick(0)
+    compare(false)
+    setProfile('')
+  }
+  const existing = job?.stage === 'accepted'
+  return (
+    <>
+      <div className="trial-filter">
+        <Select
+          aria-label="비교할 실행"
+          value={run}
+          onChange={(e) => {
+            source(e.target.value)
+            reset()
+          }}
+        >
+          {runs.map((r) => (
+            <option key={r.name} value={r.name}>
+              실행 · {r.name}
+            </option>
+          ))}
+          <option value="">입력 파일 · train.jsonl</option>
+        </Select>
+        <Select
+          aria-label="작업 유형"
+          value={kind}
+          onChange={(e) => {
+            filter(e.target.value)
+            reset()
+          }}
+        >
+          <option value="">모든 유형</option>
+          {[...(config.sft ? ['sft'] : []), ...config.captions].map((k) => (
+            <option key={k} value={k}>
+              {kindName(k)}
+            </option>
+          ))}
+        </Select>
+        <SearchBox
+          placeholder="샘플 ID 검색"
+          text={query}
+          change={(v) => {
+            search(v)
+            reset()
+          }}
+        />
+      </div>
+      {readError || !data || query !== q ? (
+        <Wait error={readError} />
+      ) : (
+        <div className="trial-pick">
+          <div>
+            <div className="trial-choices">
+              {data.items.map((j, i) => (
+                <button
+                  key={j.id}
+                  onClick={() => {
+                    pick(j.id)
+                    compare(false)
+                    setProfile('')
+                  }}
+                  aria-pressed={j === job}
+                >
+                  <span>
+                    <b>
+                      {offset + i + 1}. {j.sample_id}
+                    </b>
+                    <small>
+                      {kindName(j.kind)} · 이미지 {j.images}장{j.profile && ' · ' + j.profile}
+                    </small>
+                  </span>
+                  {run && <Pill state={j.stage} />}
+                </button>
+              ))}
+              {!job && (
+                <Empty title="표시할 샘플이 없습니다">실행 또는 작업 유형을 변경해 보세요.</Empty>
+              )}
+            </div>
+            {(offset > 0 || data.more) && (
+              <div className="between trial-pages">
+                <button className="small" disabled={!offset} onClick={() => reset(offset - limit)}>
+                  <ChevronLeft size={14} />
+                  이전
+                </button>
+                <small>
+                  {offset + 1}–{offset + data.items.length}
+                </small>
+                <button
+                  className="small"
+                  disabled={!data.more}
+                  onClick={() => reset(offset + limit)}
+                >
+                  다음
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            )}
+          </div>
+          {job && (
+            <div className="trial-preview">
+              <div className="images">
+                {Array.from({ length: job.images }, (_, i) => {
+                  const src = imagePath(url, run, job.id, i)
+                  return <Thumbnail src={src} index={i} key={src} />
+                })}
+              </div>
+              {job.question && <p>{job.question}</p>}
+              {!!profiles.length && (
+                <label>
+                  초안 프로필
+                  <Select value={selected || ''} onChange={(e) => setProfile(e.target.value)}>
+                    {profiles.map((p, i) => (
+                      <option value={p.name} key={i}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+              )}
+              {existing ? (
+                <p className="muted">이 실행의 마지막 후보를 비교에 재사용합니다.</p>
+              ) : (
+                <label className="trial-option">
+                  <input
+                    type="checkbox"
+                    checked={baseline}
+                    onChange={(e) => compare(e.target.checked)}
+                  />
+                  <span>
+                    기존 문장이 없으면 {draft.version} 버전도 생성해 비교
+                    <small>기준 버전의 생성 및 검수 비용이 추가됩니다.</small>
+                  </span>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {dataset.backend_issue && <Notice error>{dataset.backend_issue}</Notice>}
+      {error && <Notice error>{error}</Notice>}
+      <div className="between trial-start">
+        <small>
+          {demo
+            ? '데모는 저장된 응답을 재생하므로 문장이 같을 수 있습니다.'
+            : model.model +
+              ' · 최대 ' +
+              draft.settings.pipeline.candidates +
+              '회 시도 · 모델 호출 비용이 발생할 수 있습니다.'}
+          <br />
+          테스트는 실행 기록과 학습 파일에 저장되지 않습니다.
+        </small>
+        <button
+          className="primary"
+          disabled={!job || !!readError || !!dataset.backend_issue || pending || query !== q}
+          onClick={() =>
+            job &&
+            submit({
+              run: run || null,
+              job_id: job.id,
+              sample_id: job.sample_id,
+              profile: selected,
+              baseline: !existing && baseline,
+            })
+          }
+        >
+          <Play size={15} />
+          {pending ? '요청 중…' : '1건 테스트 실행'}
+        </button>
+      </div>
+    </>
+  )
+}

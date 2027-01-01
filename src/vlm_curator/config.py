@@ -2,14 +2,17 @@
 
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from .profiles import Effort, Profile
 
 Conditioning = Literal["blind", "reference"]
+Node = Literal["solve", "caption", "judge_solution", "judge_caption", "judge_conditions"]
+Temperature = Annotated[float, Field(ge=0, le=2)]
+TokenLimit = Annotated[int, Field(ge=1)]
 
 
 class Settings(BaseModel):
@@ -18,12 +21,33 @@ class Settings(BaseModel):
     )
 
 
-class Endpoint(Settings):
-    base_url: str
+class ModelSettings(Settings):
     model: str = Field(min_length=1)
+
+    @field_validator("model")
+    @classmethod
+    def valid_model(cls, value: str) -> str:
+        if value.startswith("-") or not value.isprintable():
+            raise ValueError("Invalid model name")
+        return value
+
+
+class OpenAIModel(ModelSettings):
+    """A node may replace generation parameters, never its connection or credentials."""
+
+    temperature: Temperature
+    max_tokens: TokenLimit
+
+
+class CodexModel(ModelSettings):
+    effort: Effort
+
+
+class Endpoint(OpenAIModel):
+    base_url: str
     api_key_env: str = Field(default="", pattern=r"^([A-Za-z_][A-Za-z0-9_]*)?$")
-    temperature: float = Field(default=0.0, ge=0, le=2)
-    max_tokens: int = Field(default=2048, ge=1)
+    temperature: Temperature = 0.0
+    max_tokens: TokenLimit = 2048
     timeout: float = Field(default=120, gt=0)
     retries: int = Field(default=2, ge=0, le=10)
     response_format: Literal["json_schema", "json_object", "prompt"] = "json_schema"
@@ -43,14 +67,14 @@ class Endpoint(Settings):
         return value.rstrip("/")
 
 
-class CodexEndpoint(Settings):
-    model: str = Field(min_length=1)
+class CodexEndpoint(CodexModel):
     effort: Effort = "medium"
     timeout: float = Field(default=180, gt=0)
 
 
 class PipelineSettings(Settings):
     backend: Literal["openai", "designer", "curator", "codex"] = "openai"
+    node_models: dict[Node, OpenAIModel | CodexModel] = Field(default_factory=dict)
     conditioning: Conditioning = "blind"
     blind_retry: bool = False
     profiles: list[Profile] = Field(default_factory=list)
@@ -66,6 +90,14 @@ class PipelineSettings(Settings):
     )
     prompt_dir: Path | None = None
     image_root: Path | None = None
+
+    @field_validator("node_models")
+    @classmethod
+    def check_node_models(cls, value: dict, info: ValidationInfo) -> dict:
+        expected = CodexModel if info.data.get("backend") == "codex" else OpenAIModel
+        if any(type(model) is not expected for model in value.values()):
+            raise ValueError("Node generation settings must match the selected backend")
+        return value
 
     @model_validator(mode="after")
     def select_tasks(self):

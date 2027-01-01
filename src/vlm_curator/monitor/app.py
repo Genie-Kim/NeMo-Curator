@@ -17,9 +17,10 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from ..optimizer.registry import named_path
-from . import queries
+from . import queries, recipes, trials
 from .catalog import Catalog
 from .controller import MAX_WORKERS, ConflictError, Controller
+from .editor import Editor
 
 STATIC = Path(__file__).with_name("static")
 DATASET = "/api/datasets/{dataset}"
@@ -69,12 +70,14 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         raise FileNotFoundError(root)
     controller = Controller(root)
     catalog = Catalog(controller)
+    editor = Editor()
 
     @asynccontextmanager
     async def lifespan(app):
         try:
             yield
         finally:
+            await run_in_threadpool(editor.shutdown)
             await run_in_threadpool(controller.shutdown)
 
     def overview(request):
@@ -140,6 +143,41 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
             )
         )
 
+    def read_editor(request):
+        params = request.path_params
+        ds = catalog.dataset(params["dataset"])
+        q = request.query_params
+        if "job" in params:
+            if params["job"] > 2**53 - 1:
+                raise FileNotFoundError
+            data, mime = trials.test_image(ds, q.get("run"), params["job"], params["index"])
+            return PlainTextResponse(data, media_type=mime)
+        if request.url.path.endswith("/recipe"):
+            return JSONResponse(recipes.describe(ds, q.get("version")))
+        if request.url.path.endswith("/choices"):
+            return JSONResponse(
+                trials.choices(
+                    ds,
+                    q.get("run"),
+                    q.get("q", "").strip(),
+                    q.get("kind", ""),
+                    number(request, "offset", 0),
+                    number(request, "limit", 25, 1, 100),
+                )
+            )
+        return JSONResponse(editor.status(ds, params.get("token"), stop=request.method == "POST"))
+
+    async def edit(request):
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 512 * 1024:
+                return failure("프롬프트와 설정은 512 KiB 이내로 작성하세요.", 413)
+            body.extend(chunk)
+        action = request.url.path.rsplit("/", 1)[-1]
+        ds = await run_in_threadpool(catalog.dataset, request.path_params["dataset"])
+        result = await run_in_threadpool(editor.mutate, ds, action, body)
+        return JSONResponse(result, status_code=202 if action == "trials" else 200)
+
     async def control(request):
         start = request.url.path.endswith("/start")
         body = bytearray()
@@ -165,6 +203,21 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         Route(DATASET, detail),
         Route(DATASET + "/start", control, methods=["POST"]),
         Route(DATASET + "/stop", control, methods=["POST"]),
+        *(
+            Route(DATASET + suffix, read_editor)
+            for suffix in (
+                "/recipe",
+                "/choices",
+                "/choices/{job:int}/images/{index:int}",
+                "/trials",
+                "/trials/{token}",
+            )
+        ),
+        Route(DATASET + "/trials/{token}/stop", read_editor, methods=["POST"]),
+        *(
+            Route(DATASET + suffix, edit, methods=["POST"])
+            for suffix in ("/versions", "/activate", "/trials")
+        ),
         *(
             Route(RUN + suffix, read_run)
             for suffix in (

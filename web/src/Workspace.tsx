@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, lazy, Suspense } from 'react'
 import { Clock3, Workflow, Table2, Square, Play, Plus, History } from 'lucide-react'
 import {
   busy,
@@ -17,6 +17,7 @@ import { type Action } from './Controls'
 import { Flow } from './Flow'
 import { Samples, Timeline, SampleDetail } from './Results'
 import { Wait, Notice, Pill, Progress, Select, Empty, Launch } from './ui'
+const PipelineEditor = lazy(() => import('./PipelineEditor'))
 const tabs = [
   ['flow', '파이프라인', Workflow],
   ['samples', '샘플 및 결과', Table2],
@@ -56,6 +57,8 @@ export function Workspace({
   tab,
   action,
   revision,
+  refresh,
+  demo,
   filter,
 }: {
   filter: string
@@ -64,6 +67,8 @@ export function Workspace({
   tab: string
   action?: (a: Action) => void
   revision: number
+  refresh: () => void
+  demo: boolean
 }) {
   const { data: ds, error } = useData<Detail>(
     datasetUrl(id) + (runName ? '?run=' + enc(runName) : ''),
@@ -71,6 +76,7 @@ export function Workspace({
     revision,
   )
   const [job, setJob] = useState(0)
+  const [editing, edit] = useState<string | null>(null)
   if (!ds) return <Wait error={error} />
   const r = ds.run,
     cfg = r?.config || ds.config,
@@ -178,6 +184,12 @@ export function Workspace({
         )}
       </div>
       {(error || ds.error || r?.error) && <Notice error>{error || ds.error || r?.error}</Notice>}
+      {ds.error && action && !ds.config && (
+        <button onClick={() => edit('recover')}>
+          <History size={16} />
+          이전 버전으로 복구
+        </button>
+      )}
       {action && !current && ds.backend_issue && <Notice>{ds.backend_issue}</Notice>}
       {!!ds.unavailable?.length && (
         <Notice error>읽을 수 없는 실행 · {ds.unavailable.join(', ')}</Notice>
@@ -201,7 +213,13 @@ export function Workspace({
         ))}
       </nav>
       {tab === 'flow' && cfg && templates ? (
-        <Flow key={(r?.name || '') + (r?.hash || '')} config={cfg} templates={templates} run={r} />
+        <Flow
+          key={(r?.name || '') + (r?.hash || '')}
+          config={cfg}
+          templates={templates}
+          run={r}
+          edit={action && ds.config ? edit : undefined}
+        />
       ) : !props || !r?.total ? (
         <section className="panel">
           <Empty
@@ -222,6 +240,17 @@ export function Workspace({
         <Samples {...props} initial={filter} />
       )}
       {!!job && r && <SampleDetail id={job} url={url} period={period} close={() => setJob(0)} />}
+      {editing !== null && (
+        <Suspense fallback={<Wait />}>
+          <PipelineEditor
+            dataset={ds}
+            initial={editing}
+            demo={demo}
+            refresh={refresh}
+            close={() => edit(null)}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

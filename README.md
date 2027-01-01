@@ -21,6 +21,8 @@
 
 [모니터링 위키](docs/monitor.md)에서 데이터셋별 생성 제어, 단계별 프롬프트, 이미지와 학습 결과 비교, 검수 타임라인을 볼 수 있다. 데모와 운영용 서버는 서로 다른 폴더를 사용한다.
 
+**[파이프라인 편집과 샘플 테스트](docs/editor.md)** 에서 노드별 프롬프트와 모델 설정을 수정하고 같은 이미지의 기존 결과와 초안을 비교한다. 저장한 버전은 데이터셋별로 활성화하거나 롤백할 수 있다. [실제 Luna 비교 화면](docs/monitor/luna-comparison.png)도 확인할 수 있다.
+
 ```sh
 # 공개 Luna 응답을 재생하는 데모
 docker compose --profile demo up --build -d demo

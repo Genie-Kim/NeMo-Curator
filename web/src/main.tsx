@@ -20,6 +20,7 @@ import { Controls, type Action } from './Controls'
 import 'pretendard/dist/web/variable/pretendardvariable.css'
 import './style.css'
 import './graph.css'
+import './editor.css'
 
 function Help({ close }: { close: () => void }) {
   return (
@@ -41,7 +42,12 @@ function Help({ close }: { close: () => void }) {
         샘플 및 결과에서 이미지, 생성 문장과 검수 내역을 비교하고 타임라인에서 시도 순서를
         추적하세요.
       </p>
-      <h3>4. 중지하고 재개하세요</h3>
+      <h3>4. 한 샘플로 변경 사항을 비교하세요</h3>
+      <p>
+        파이프라인 편집에서 노드별 프롬프트와 설정을 바꿀 수 있습니다. 샘플 테스트로 비교한 뒤 새
+        버전을 저장하고, 버전 관리에서 다음 실행의 기본값을 변경하세요.
+      </p>
+      <h3>5. 중지하고 재개하세요</h3>
       <p>
         이 서비스에서 시작한 실행은 생성 중지로 멈출 수 있습니다. 처리 중인 요청을 마친 뒤 저장하며
         재개 시 대기 및 실패 작업을 다시 처리합니다. CLI 실행은 해당 터미널에서 중지하세요.
@@ -220,6 +226,8 @@ function App() {
               tab={tab}
               runName={decodePart(runName)}
               action={data.read_only || error ? undefined : act}
+              refresh={refresh}
+              demo={data.demo}
               revision={revision}
             />
           ) : (

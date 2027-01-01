@@ -1,0 +1,255 @@
+import { useEffect, useState } from 'react'
+import { History, Save, FlaskConical, PencilLine } from 'lucide-react'
+import { datasetUrl, type Detail, label, useData } from './api'
+import { draftOf, type Draft, type Recipe } from './editor-api'
+import { Dialog, Wait } from './ui'
+import { NodeEditor } from './NodeEditor'
+import { Flow } from './Flow'
+import { Versions, SaveVersion } from './Versions'
+import { TrialDialog, useTrial } from './Trial'
+
+type Props = {
+  dataset: Detail
+  demo: boolean
+  initial: string
+  refresh: () => void
+  close: () => void
+}
+
+function changes(base: Recipe, draft: Draft) {
+  const changed = new Set<string>()
+  const before = base.settings,
+    now = draft.settings
+  const different = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
+  for (const [k, v] of Object.entries(draft.templates)) {
+    if (base.templates[k] !== v) changed.add(k.replace(/^retry_/, ''))
+  }
+  if (
+    before.pipeline.workers !== now.pipeline.workers ||
+    before.pipeline.profile_mode !== now.pipeline.profile_mode
+  )
+    changed.add('loading')
+  if (before.pipeline.candidates !== now.pipeline.candidates) {
+    changed.add('check-caption')
+    changed.add('check-solve')
+  }
+  if (before.pipeline.tolerance !== now.pipeline.tolerance) changed.add('check-solve')
+  const profile =
+    different(before.pipeline.profiles, now.pipeline.profiles) || changed.has('profile')
+  for (const stage of ['solve', 'caption', 'judge_solution', 'judge_caption', 'judge_conditions']) {
+    const role = stage.startsWith('judge_') ? 'judge' : 'teacher'
+    const prior = before.pipeline.node_models?.[stage]
+    const next = now.pipeline.node_models?.[stage]
+    if (
+      (profile && stage !== 'judge_conditions') ||
+      different(prior, next) ||
+      (!next && different(before[role], now[role]))
+    )
+      changed.add(stage)
+  }
+  return changed
+}
+
+const stageName = (stage: string) =>
+  stage === 'loading'
+    ? '입력 데이터'
+    : stage.startsWith('check-')
+      ? '규칙 검사 · ' + (stage === 'check-solve' ? '풀이' : '캡션')
+      : label(stage)
+
+export default function PipelineEditor(props: Props) {
+  const url = datasetUrl(props.dataset.name)
+  const recovery = props.initial === 'recover'
+  const { data, error } = useData<Recipe>(recovery ? '' : url + '/recipe')
+  if (recovery)
+    return (
+      <Versions
+        url={url}
+        close={props.close}
+        message=""
+        discard={() => true}
+        loaded={() => {
+          props.refresh()
+          props.close()
+        }}
+      />
+    )
+  if (!data)
+    return (
+      <Dialog title="파이프라인 편집" close={props.close}>
+        <Wait error={error} />
+      </Dialog>
+    )
+  return <Editing {...props} url={url} source={data} />
+}
+
+function Editing({
+  dataset,
+  initial,
+  close,
+  refresh,
+  demo,
+  url,
+  source,
+}: Props & { url: string; source: Recipe }) {
+  const [base, setBase] = useState(source)
+  const [draft, setDraft] = useState<Draft>(() => draftOf(source))
+  const [node, select] = useState(initial)
+  const [panel, open] = useState<'save' | 'versions' | 'trial' | ''>('')
+  const [message, tell] = useState('')
+  const trial = useTrial(url)
+  const changed = changes(base, draft)
+  const dirty =
+    changed.size > 0 ||
+    JSON.stringify(draft.settings.teacher) !== JSON.stringify(base.settings.teacher) ||
+    JSON.stringify(draft.settings.judge) !== JSON.stringify(base.settings.judge)
+  const active = dataset.active || base.active
+  const [pipeline] = useState(() => dataset.config!.pipeline)
+  const config = {
+    ...draft.settings,
+    pipeline: {
+      ...pipeline,
+      ...draft.settings.pipeline,
+      node_models: draft.settings.pipeline.node_models,
+    },
+  }
+  const confirmDiscard = () => !dirty || window.confirm('저장하지 않은 변경 사항을 버리시겠어요?')
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  const replace = (next: Recipe, reason: 'save' | 'load' | 'activate') => {
+    setBase(next)
+    setDraft(draftOf(next))
+    refresh()
+    select('')
+    tell(
+      reason === 'activate'
+        ? next.version + ' 버전이 다음 실행의 기본값입니다.'
+        : reason === 'save'
+          ? next.version + ' 버전을 저장했습니다. 활성화하려면 버전 관리에서 선택하세요.'
+          : '',
+    )
+    open(reason === 'save' ? 'versions' : '')
+  }
+  const dismiss = () => open('')
+  const test = (
+    <button onClick={() => open('trial')}>
+      <FlaskConical size={16} />
+      {trial.busy ? '테스트 진행 중' : '샘플 테스트'}
+    </button>
+  )
+  const save = (
+    <button className="primary" onClick={() => open('save')}>
+      <Save size={16} />새 버전 저장
+    </button>
+  )
+  return (
+    <>
+      <Dialog
+        className="editor-shell"
+        title={'파이프라인 편집 · ' + dataset.name}
+        close={() => {
+          if (confirmDiscard()) close()
+        }}
+      >
+        <div className="between edit-bar">
+          <div className="actions edit-meta">
+            <PencilLine size={16} />
+            <b>{draft.version}</b>
+            {dirty && <em>수정 중</em>}
+            <span>
+              활성 버전 <b>{active}</b>
+            </span>
+          </div>
+          <div className="actions">
+            <button
+              onClick={() => {
+                tell('')
+                open('versions')
+              }}
+            >
+              <History size={16} />
+              버전 관리
+            </button>
+            {test}
+            {save}
+          </div>
+        </div>
+        {message && (
+          <p role="status" className="edit-message">
+            {message}
+          </p>
+        )}
+        <Flow
+          config={config}
+          templates={draft.templates}
+          run={null}
+          select={select}
+          changed={changed}
+        />
+      </Dialog>
+      {node && (
+        <Dialog
+          side
+          className="edit-node"
+          title={stageName(node) + ' 편집'}
+          close={() => select('')}
+          footer={
+            <>
+              <button onClick={() => select('')}>편집 완료</button>
+              {test}
+              {save}
+            </>
+          }
+        >
+          <div className="between edit-context">
+            <span>
+              기준 버전 <b>{draft.version}</b>
+            </span>
+            {changed.has(node) && <em>수정 중</em>}
+          </div>
+          <NodeEditor
+            stage={node}
+            draft={draft}
+            fields={base.fields}
+            update={(v) => {
+              tell('')
+              setDraft(v)
+            }}
+          />
+        </Dialog>
+      )}
+      {panel === 'save' && (
+        <SaveVersion url={url} draft={draft} close={dismiss} saved={(v) => replace(v, 'save')} />
+      )}
+      {panel === 'versions' && (
+        <Versions
+          url={url}
+          base={base}
+          close={dismiss}
+          message={message}
+          discard={confirmDiscard}
+          loaded={replace}
+        />
+      )}
+      {panel === 'trial' && (
+        <TrialDialog
+          url={url}
+          dataset={dataset}
+          draft={draft}
+          node={node}
+          trial={trial}
+          demo={demo}
+          close={dismiss}
+          save={() => open('save')}
+        />
+      )}
+    </>
+  )
+}

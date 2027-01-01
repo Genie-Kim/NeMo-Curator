@@ -4,12 +4,13 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from threading import Event
 
-from ..backend import Backend, BackendError, OpenAIBackend
+from ..backend import Backend, BackendError, OpenAIBackend, Request
 from ..config import Config
 from ..recipe import Prompts
 from .export import export, write_json
@@ -19,7 +20,7 @@ from .telemetry import Stages, lifecycle
 
 
 @contextmanager
-def open_backend(config: Config):
+def _provider(config: Config):
     if config.pipeline.backend == "openai":
         with closing(OpenAIBackend(config.teacher, config.judge)) as client:
             yield client
@@ -33,6 +34,29 @@ def open_backend(config: Config):
         yield NvidiaBackend(
             config.teacher, config.judge, curator=config.pipeline.backend == "curator"
         )
+
+
+@dataclass(frozen=True)
+class _NodeBackends:
+    default: Backend
+    clients: dict[str, Backend]
+
+    def generate(self, request: Request) -> dict:
+        return self.clients.get(request.operation, self.default).generate(request)
+
+
+@contextmanager
+def open_backend(config: Config):
+    """Share one client per configured operation across workers and retries."""
+    with ExitStack() as stack:
+        default = stack.enter_context(_provider(config))
+        clients = {}
+        for operation, model in config.pipeline.node_models.items():
+            role = "teacher" if operation in {"solve", "caption"} else "judge"
+            endpoint = getattr(config, role).model_copy(update=model.model_dump())
+            variant = config.model_copy(update={role: endpoint})
+            clients[operation] = stack.enter_context(_provider(variant))
+        yield _NodeBackends(default, clients) if clients else default
 
 
 def _schedule(

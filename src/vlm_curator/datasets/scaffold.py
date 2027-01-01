@@ -80,6 +80,8 @@ def pipeline_toml(config: Config) -> str:
     data = config.model_dump(mode="json", exclude_none=True)
     pipeline = data["pipeline"]
     pipeline.update(image_root="data", prompt_dir="prompts/base")
+    if not pipeline["node_models"]:
+        pipeline.pop("node_models")
     profiles = pipeline.pop("profiles")
 
     def section(header, values):

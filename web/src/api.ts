@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 
 export type Config = {
   pipeline: {
+    node_models?: Record<string, Model>
     backend: string
     conditioning?: string
     blind_retry?: boolean

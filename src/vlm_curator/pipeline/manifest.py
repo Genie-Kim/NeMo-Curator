@@ -68,7 +68,8 @@ def _identity(job: Job) -> list:
     return identity
 
 
-def _jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
+def jobs_for_sample(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
+    """Expand public task choices and select profiles identically for trials and runs."""
     for job in _base_jobs(sample, ids, settings):
         profiles = settings.profiles
         # Only a bare answer is exported here. Never duplicate it across prose styles.
@@ -139,7 +140,7 @@ def prepare(
                         _check_split(db, "image:" + image_id, sample.split)
                     if sample.source_id:
                         _check_split(db, "source:" + sample.source_id, sample.split)
-                    for job in _jobs(sample, ids, settings):
+                    for job in jobs_for_sample(sample, ids, settings):
                         proposed += 1
                         _insert(db, job)
             except sqlite3.IntegrityError as exc:

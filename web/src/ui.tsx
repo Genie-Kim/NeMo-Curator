@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect, type ReactNode } from 'react'
+import { useId, useRef, useState, useEffect, type ReactNode } from 'react'
 import {
   Layers3,
   Image,
@@ -133,12 +133,17 @@ export function Dialog({
   close,
   children,
   side = false,
+  className = '',
+  footer,
 }: {
   title: ReactNode
   close: () => void
   children: ReactNode
   side?: boolean
+  className?: string
+  footer?: ReactNode
 }) {
+  const titleId = useId()
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current!
@@ -148,21 +153,25 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      aria-labelledby="dialog-title"
-      className={side ? 'side' : ''}
-      onCancel={close}
+      aria-labelledby={titleId}
+      className={(side ? 'side ' : '') + className}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close()
       }}
     >
       <div className="dialog-content">
         <header className="between">
-          <h2 id="dialog-title">{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           <button className="bare" aria-label="닫기" onClick={close}>
             <X />
           </button>
         </header>
         <div className="dialog-body">{children}</div>
+        {footer && <footer className="dialog-footer">{footer}</footer>}
       </div>
     </dialog>
   )
