@@ -59,6 +59,8 @@ def default_config() -> Config:
 
 
 def scope(settings: PipelineSettings, kind: str) -> None:
+    if settings.workflow is not None and kind != "mixed":
+        settings.workflow = settings.workflow.only("solve" if kind == "sft" else "caption")
     settings.sft = kind != "caption"
     if kind == "sft":
         settings.captions = []

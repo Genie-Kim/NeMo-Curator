@@ -14,7 +14,9 @@
 | 작업 분리와 중복, 분할 충돌 검사 | [manifest.py](../src/vlm_curator/pipeline/manifest.py) |
 | 프롬프트, 모델 응답 형식과 정답 비교 | [prompts/v1](../src/vlm_curator/prompts/v1), [recipe.py](../src/vlm_curator/recipe.py) |
 | 조건부 입력 분리, 노출 검사와 필수 사실 대조 | [prompts/reference](../src/vlm_curator/prompts/reference), [conditioning.py](../src/vlm_curator/conditioning.py), [검증 테스트](../tests/test_conditioned.py) |
-| 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py) |
+| 그래프와 노드별 입력 | [연결 규칙](../src/vlm_curator/workflow.py), [모델 설정](../src/vlm_curator/model_settings.py), [요청 생성](../src/vlm_curator/pipeline/node_requests.py) |
+| 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py), [그래프 검증 테스트](../tests/test_workflow_schema.py), [실행 테스트](../tests/test_workflow_runner.py) |
+| 캔버스와 연결 편집 | [화면](../web/src/Flow.tsx), [연결 조작](../web/src/workflow.ts), [도구](../web/src/workflow-tools.tsx), [브라우저 테스트](../web/tests/workflow.spec.ts) |
 | 출력 언어·분량·기술 용어와 재시도 안내 | [profiles.py](../src/vlm_curator/profiles.py), [공통 프롬프트](../src/vlm_curator/prompts/profile.txt), [통합 테스트](../tests/test_profile_pipeline.py) |
 | 모델 호출과 노드별 설정 | [OpenAI 호환](../src/vlm_curator/backend.py), [Codex](../src/vlm_curator/codex.py), [NVIDIA](../src/vlm_curator/nvidia.py), [노드 설정 테스트](../tests/test_node_models.py) |
 | 모니터링과 웹 실행 제어 | [단계 기록](../src/vlm_curator/pipeline/telemetry.py), [HTTP API](../src/vlm_curator/monitor/app.py), [실행 제어](../src/vlm_curator/monitor/controller.py), [프런트엔드](../web/src) |
@@ -24,6 +26,8 @@
 | 학습 형식과 통계 | [export.py](../src/vlm_curator/pipeline/export.py), [compare.py](../src/vlm_curator/compare.py) |
 
 ## 처리 규칙
+
+`pipeline.workflow`가 없으면 서버의 `default_workflow()`가 기존 경로를 만든다. `Workflow.paths()`는 입력에서 연결선을 따라가며 작업별 순서를 결정한다. 화면 좌표와 배열 순서는 실행 의미가 없다. `jobs_for_sample`은 선택된 경로에만 작업을 배정한다. 모델 호출은 `NodeInputs`에서 구성하고 판정과 재시도는 `Generator`에서 처리한다. 명시적으로 저장한 그래프의 시도별 `nodes` 배열에 중간 결과가 남고, 최상위 `candidate`는 마지막 후보를 가리킨다. 다듬기에서 문장이 바뀌면 최상위 검수 결과를 비운다.
 
 1. 한 작업은 순서가 고정된 이미지 목록을 갖는다. 작업을 시작할 때 로컬 이미지 해시를 다시 대조한다. 생성과 검수는 같은 이미지 입력을 사용한다.
 2. 풀이 후보는 `answerable`, `evidence`, `explanation`, `answer`를 반환한다. 각 근거는 `image_index`를 1부터 사용한다. 필요한 이미지가 빠졌거나 답할 수 없거나 설명이 비어 있으면 후보를 기각한다.

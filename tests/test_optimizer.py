@@ -11,6 +11,7 @@ from vlm_curator.datasets import create
 from vlm_curator.optimizer.engine import Experiment, SearchSettings
 from vlm_curator.optimizer.registry import Registry
 from vlm_curator.optimizer.trials import Rubric
+from vlm_curator.workflow import Workflow, default_workflow
 
 IDEAS = [
     "Count only distinct visible shapes.",
@@ -23,6 +24,35 @@ SMALL = SearchSettings(population=1, generations=1, max_calls=9)
 
 def read(path):
     return json.loads(path.read_text())
+
+
+def test_workflow_optimizer_projects_one_branch_and_budgets_custom_calls(tmp_path):
+    ds = workspace(tmp_path)
+    reg = Registry(ds)
+    config, prompts = reg.load()
+    graph = default_workflow(config.pipeline).model_dump()
+    graph["nodes"].append(dict(id="review-1", op="review", x=0, y=0, prompt="Count objects."))
+    for edge in graph["edges"]:
+        if edge["source"] == "solve":
+            edge["target"] = "review-1"
+    graph["edges"].append(dict(source="review-1", target="check-solve"))
+    config.pipeline.workflow = Workflow.model_validate(graph)
+    reg.publish("custom", prompts, {"source": "manual"}, config=config)
+    exp = Experiment(ds, "solve", SMALL, version="custom")
+    assert list(exp.config.pipeline.workflow.paths()) == ["solve"]
+    assert set(exp.snapshot_config.pipeline.workflow.paths()) == {"solve", "caption"}
+    plan = exp.execute(plan_only=True)
+    assert plan["minimum_calls"] == 4 * 3 + 1
+    assert plan["affordable_candidates"] == 0
+    graph["nodes"] = [n for n in graph["nodes"] if n["id"] != "judge_solution"]
+    graph["edges"] = [e for e in graph["edges"] if e["source"] != "judge_solution"]
+    for edge in graph["edges"]:
+        if edge["target"] == "judge_solution":
+            edge["target"] = "exporting"
+    config.pipeline.workflow = Workflow.model_validate(graph)
+    reg.publish("no-score", prompts, {"source": "manual"}, config=config)
+    with pytest.raises(ValueError, match="judge_solution"):
+        Experiment(ds, "solve", SMALL, version="no-score")
 
 
 def workspace(tmp_path, kind="mixed"):

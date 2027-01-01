@@ -3,6 +3,7 @@
 import json
 import time
 from contextlib import nullcontext
+from itertools import pairwise
 from threading import Event
 
 import pytest
@@ -286,6 +287,71 @@ def test_restore_base_when_current_snapshot_is_damaged(client, ds):
     fallback = checked(client.get(API + "/recipe?version=base"))
     post(client, "/activate", {"name": "base", "expected_active": fallback["active"]})
     assert checked(client.get(API + "/recipe"))["active"] == "base"
+
+
+def test_workflow_preview_publish_activate_run_and_rollback(client, model):
+    payload = preview(client)
+    graph = checked(client.get(API + "/recipe"))["default_workflow"]
+    payload["draft"]["settings"]["pipeline"]["workflow"] = graph
+    graph["nodes"].extend(
+        [
+            dict(id="rewrite-1", op="rewrite", x=10, y=10, prompt="Verify units."),
+            dict(id="review-1", op="review", x=0, y=40, prompt="Verify counts."),
+        ]
+    )
+    path = [
+        "loading",
+        "solve",
+        "rewrite-1",
+        "review-1",
+        "judge_solution",
+        "check-solve",
+        "exporting",
+    ]
+    graph["edges"] = [dict(source=a, target=b) for a, b in pairwise(path)]
+    token = post(client, "/trials", payload, 202)["id"]
+    preview_result = finished(client, token)["result"]["after"]
+    assert preview_result["attempts"][0]["steps"] == path[1:-1]
+    assert [c.operation for c in model.calls] == path[1:-2]
+    assert "Verify units." in model.calls[1].prompt
+    assert "Verify counts." in model.calls[2].prompt
+    saved = post(client, "/versions", {"name": "graph", "draft": payload["draft"]})
+    assert saved["settings"]["pipeline"]["workflow"] == graph
+    assert next(v for v in saved["versions"] if v["name"] == "graph")["node_count"] == len(path)
+    assert "workflow" not in checked(client.get(API + "/recipe"))["settings"]["pipeline"]
+    post(client, "/activate", {"name": "graph", "expected_active": "base"})
+    assert "Verify counts." not in client.get("/api/overview").text
+    assert "Verify counts." in client.get(API).text
+    post(client, "/start", {"name": "graph-run", "limit": 1}, 202)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run = checked(client.get(API + "?run=graph-run"))["run"]
+        if run["state"] == "completed":
+            break
+        time.sleep(0.02)
+    assert run["state"] == "completed" and run["counts"]["accepted"] == 1
+    assert [c.operation for c in model.calls] == path[1:-2] * 2
+    post(client, "/activate", {"name": "base", "expected_active": "graph"})
+    detail = checked(client.get(API + "?run=graph-run"))
+    assert detail["config"]["pipeline"]["workflow"] != graph
+    assert detail["run"]["config"]["pipeline"]["workflow"] == graph
+    events = checked(client.get(API + "/runs/graph-run/events"))["items"]
+    assert [e["stage"] for e in reversed(events) if e["job_id"]] == [
+        *path[:-2],
+        "check",
+        "accepted",
+    ]
+
+
+def test_dangling_graph_rejected_before_preview_or_publication(client, model):
+    payload = preview(client)
+    graph = checked(client.get(API + "/recipe"))["default_workflow"]
+    graph["edges"].pop()
+    payload["draft"]["settings"]["pipeline"]["workflow"] = graph
+    post(client, "/trials", payload, 409)
+    post(client, "/versions", {"name": "orphan", "draft": payload["draft"]}, 409)
+    assert not model.calls
+    assert checked(client.get(API + "/recipe?version=base"))["active"] == "base"
 
 
 def test_read_only_and_missing_mutation_header_block_editor_routes(client, ds, model):

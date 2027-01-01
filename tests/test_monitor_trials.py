@@ -13,6 +13,7 @@ from vlm_curator.optimizer.registry import Registry
 from vlm_curator.pipeline import runner
 from vlm_curator.profiles import Profile
 from vlm_curator.recipe import Prompts
+from vlm_curator.workflow import default_workflow
 
 
 class Script:
@@ -86,6 +87,24 @@ def script(monkeypatch):
 def select(ds, run=None, **filters):
     job = trials.choices(ds, run, **filters)["items"][0]
     return dict(job_id=job["id"], sample_id=job["sample_id"], profile=job["profile"], run=run)
+
+
+def test_preview_restores_a_branch_omitted_from_the_active_version(ds, script):
+    registry = Registry(ds)
+    config, prompts = registry.load()
+    graph = default_workflow(config.pipeline)
+    config.pipeline.workflow = graph.only("caption")
+    registry.publish("captions", prompts, {"source": "manual"}, config=config)
+    registry.activate("captions")
+    choices = trials.choices(ds, None, kind="caption")
+    assert choices["items"] and all(item["kind"] != "sft" for item in choices["items"])
+    selected = select(ds, kind="sft")
+    with pytest.raises(ValueError, match="disabled"):
+        trials.compare(ds, config, prompts, **selected)
+    assert not script.calls
+    config.pipeline.workflow = graph
+    result = trials.compare(ds, config, prompts, **selected)
+    assert result["after"]["status"] == "accepted"
 
 
 def test_exact_single_image_choice_and_checks(ds, script):

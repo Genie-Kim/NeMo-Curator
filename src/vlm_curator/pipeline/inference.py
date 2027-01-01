@@ -1,14 +1,15 @@
-"""One job owns at most one in-flight generation, including its judge calls."""
+"""Run a single job's ordered workflow with bounded retries and local export checks."""
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from threading import Event
 
 from pydantic import ValidationError
 
-from ..backend import Backend, BackendError, EndpointError, Request
-from ..conditioning import caption_conditions, check_conditions, leaks_reference, solution_reference
+from ..backend import Backend, BackendError, EndpointError
+from ..conditioning import check_conditions, leaks_reference
 from ..config import PipelineSettings
 from ..models import Job
 from ..profiles import check_text
@@ -16,14 +17,28 @@ from ..recipe import (
     Caption,
     ConditionReview,
     Prompts,
+    Review,
     Solution,
     StandaloneReview,
     check_caption,
     check_solution,
 )
+from ..workflow import WorkflowNode, resolve_workflow
 from .media import load_images
+from .node_requests import NodeInputs
 
 Reporter = Callable[[str, int], None]
+
+
+def _review_failure(review: Review) -> str | None:
+    if isinstance(review, StandaloneReview):
+        if review.source_mention:
+            return "reference_leak"
+        if not review.standalone:
+            return "not_standalone"
+    if not (review.visual and review.logic and review.coverage):
+        return "judge_rejected"
+    return None
 
 
 @dataclass(frozen=True)
@@ -34,15 +49,23 @@ class Generator:
     root: Path
     stop: Event = field(default_factory=Event)
 
+    @cached_property
+    def _paths(self) -> dict[str, list[WorkflowNode]]:
+        return resolve_workflow(self.settings).paths()
+
     def run(self, job: Job, report: Reporter = lambda *_: None) -> dict:
         attempts = []
         if self.stop.is_set():
             return {"status": "pending", "attempts": attempts}
+        path = self._paths.get("solve" if job.kind == "sft" else "caption")
+        if not path:
+            raise ValueError("The selected task is disabled in this workflow")
         report("loading", 0)
         try:
             images = load_images(self.root, job)
         except (ValueError, OSError):
             return {"status": "failed", "attempts": [], "error": "Image changed or unreadable"}
+        inputs = NodeInputs(job, images, self.prompts)
         retry = (
             job.kind == "sft"
             or self.settings.conditioning == "reference"
@@ -56,7 +79,7 @@ class Generator:
             record = {"attempt": attempt}
             attempts.append(record)
             try:
-                reason = self._generate_and_review(job, images, attempt, record, feedback, report)
+                reason = self._execute(path, inputs, record, feedback, report)
             except EndpointError as exc:
                 self.stop.set()
                 return {"status": "failed", "attempts": attempts, "error": str(exc), "fatal": True}
@@ -71,104 +94,101 @@ class Generator:
             record["rejection"] = reason
         return {"status": "rejected", "attempts": attempts}
 
-    def _generate_and_review(
+    def _execute(
         self,
-        job: Job,
-        images: tuple[str, ...],
-        attempt: int,
+        path: list[WorkflowNode],
+        inputs: NodeInputs,
         record: dict,
         feedback: str,
         report: Reporter,
     ) -> str | None:
-        sample = job.sample
-        profile = job.profile
-        effort = profile.effort(job.kind) if profile else None
-        conditioned = self.settings.conditioning == "reference"
-        # A fresh retry must not see the previous candidate, its review, or annotations.
+        attempt = record["attempt"]
         retry = self.settings.blind_retry and attempt > 1
         if self.settings.blind_retry:
             record["generation_mode"] = "blind" if retry else "reference"
-        # 'context' is shared with the blind reviewer. Keep references out of it.
-        if job.kind == "sft":
-            context = dict(
-                question=sample.question,
-                requires_both=sample.requires_both,
-                image_count=len(images),
-            )
-            private = {"reference": solution_reference(sample)} if conditioned and not retry else {}
-            teacher_op, teacher_schema, judge_op = "solve", Solution, "judge_solution"
-        else:
-            context = dict(kind=job.kind, image_count=len(images))
-            private = (
-                {"conditions": caption_conditions(sample)} if conditioned and not retry else {}
-            )
-            teacher_op, teacher_schema, judge_op = "caption", Caption, "judge_caption"
+        # Explicit graphs retain each intermediate result for audit. Legacy checkpoints
+        # continue to use the original flat record, with no duplicate candidate payload.
+        if self.settings.workflow:
+            record["nodes"] = []
+        candidate = None
+        checked = False
+        for node in path:
+            local = node.op in {"check-solve", "check-caption"}
+            if not local and self.stop.is_set():
+                return "interrupted"
+            step = {"id": node.id}
+            if self.settings.workflow:
+                record["nodes"].append(step)
+            if local:
+                report("check", attempt)
+                reason = self._check(candidate, inputs.job, record)
+                checked = True
+            else:
+                stage = node.id
+                if candidate is None:
+                    if retry:
+                        stage = "retry_" + node.op
+                    request = inputs.generate(
+                        stage,
+                        attempt=attempt,
+                        feedback=feedback,
+                        include_reference=self.settings.conditioning == "reference" and not retry,
+                    )
+                else:
+                    request = inputs.downstream(node, candidate)
+                report(stage, attempt)
+                result = request.schema.model_validate(self.backend.generate(request))
+                if isinstance(result, Solution | Caption):
+                    candidate = result
+                    checked = False
+                    # A review of an earlier draft cannot certify the rewritten text.
+                    for key in ("review", "condition_review", "chars"):
+                        record.pop(key, None)
+                    step["candidate"] = record["candidate"] = candidate.model_dump()
+                    continue
+                if isinstance(result, ConditionReview):
+                    step["condition_review"] = record["condition_review"] = result.model_dump()
+                    reason = check_conditions(
+                        result, candidate.text, len(inputs.job.sample.caption_conditions)
+                    )
+                else:
+                    step["review"] = result.model_dump()
+                    if node.op != "review":
+                        record["review"] = step["review"]
+                    reason = _review_failure(result)
+            if reason:
+                if self.settings.workflow:
+                    record["rejected_by"] = node.id
+                return reason
 
-        operation = f"retry_{teacher_op}" if retry else teacher_op
-        prompt = self.prompts.render(
-            operation, profile=profile, feedback=feedback, attempt=attempt, **context, **private
-        )
-        request = Request(
-            "teacher", teacher_op, prompt, images, teacher_schema, reasoning_effort=effort
-        )
-        if self.stop.is_set():
-            return "interrupted"
-        report(operation, attempt)
-        response = self.backend.generate(request)
-        report("check", attempt)
-        candidate = teacher_schema.model_validate(response)
+        # A graph can remove the early local gate or rewrite after it. Only a
+        # candidate that itself passed the deterministic checks may be exported.
+        if not checked and (reason := self._check(candidate, inputs.job, record)):
+            record["rejected_by"] = "exporting"
+            return reason
+        return None
+
+    def _check(self, candidate: Solution | Caption, job: Job, record: dict) -> str | None:
         reason = (
-            check_solution(candidate, sample, tolerance=self.settings.tolerance)
+            check_solution(candidate, job.sample, tolerance=self.settings.tolerance)
             if isinstance(candidate, Solution)
             else check_caption(candidate)
         )
-        record["candidate"] = candidate.model_dump()
         if reason:
             return reason
         if (
-            conditioned
+            self.settings.conditioning == "reference"
             and isinstance(candidate, Solution)
             and candidate.explanation == candidate.answer
         ):
             return "not_standalone"
         if issubclass(self.prompts.review_schema, StandaloneReview) and leaks_reference(candidate):
             return "reference_leak"
-        if profile:
+        if profile := job.profile:
             body = candidate.body if isinstance(candidate, Solution) else candidate.text
             record["chars"] = len(body)
             if reason := check_text(body, profile, job.kind):
-                if not self.settings.blind_retry and attempt < self.settings.candidates:
+                if not self.settings.blind_retry and record["attempt"] < self.settings.candidates:
                     record["feedback"] = profile.retry_note(body, job.kind)
                 return reason
-        prompt = self.prompts.render(
-            judge_op, profile=profile, candidate=candidate.model_dump_json(), **context
-        )
-        schema = self.prompts.review_schema
-        request = Request("judge", judge_op, prompt, images, schema)
-        if self.stop.is_set():
-            return "interrupted"
-        report(judge_op, attempt)
-        review = schema.model_validate(self.backend.generate(request))
-        record["review"] = review.model_dump()
-        if isinstance(review, StandaloneReview):
-            if review.source_mention:
-                return "reference_leak"
-            if not review.standalone:
-                return "not_standalone"
-        if not (review.visual and review.logic and review.coverage):
-            return "judge_rejected"
-        if conditioned and isinstance(candidate, Caption):
-            prompt = self.prompts.render(
-                "judge_conditions",
-                candidate=candidate.model_dump_json(),
-                **context,
-                conditions=caption_conditions(sample),
-            )
-            request = Request("judge", "judge_conditions", prompt, images, ConditionReview)
-            if self.stop.is_set():
-                return "interrupted"
-            report("judge_conditions", attempt)
-            coverage = ConditionReview.model_validate(self.backend.generate(request))
-            record["condition_review"] = coverage.model_dump()
-            return check_conditions(coverage, candidate.text, len(sample.caption_conditions))
         return None

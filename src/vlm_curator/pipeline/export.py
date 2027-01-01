@@ -72,11 +72,12 @@ def export(db: sqlite3.Connection, directory: Path, meta: dict) -> dict:
                     stats["max_chars"] = max(stats.get("max_chars", size), size)
             for record in data["attempts"]:
                 group["attempts"] += 1
-                if "review" in record:
-                    group["reviews"] += 1
-                    group["visual_failures"] += int(not record["review"]["visual"])
-                if "condition_review" in record:
-                    group["condition_reviews"] += 1
+                for step in record.get("nodes", [record]):
+                    if "review" in step:
+                        group["reviews"] += 1
+                        group["visual_failures"] += int(not step["review"]["visual"])
+                    if "condition_review" in step:
+                        group["condition_reviews"] += 1
                 if "rejection" in record:
                     rejects[record["rejection"]] += 1
             fields = job.model_dump(exclude={"profile"} if job.profile is None else set())

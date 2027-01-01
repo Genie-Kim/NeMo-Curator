@@ -1,7 +1,20 @@
 import { useEffect, useState } from 'react'
 
+export type WorkflowNode = {
+  id: string
+  op: string
+  x: number
+  y: number
+  prompt?: string | null
+  model?: Model | null
+}
+export type Workflow = {
+  nodes: WorkflowNode[]
+  edges: { source: string; target: string }[]
+}
 export type Config = {
   pipeline: {
+    workflow?: Workflow | null
     node_models?: Record<string, Model>
     backend: string
     conditioning?: string
@@ -49,6 +62,7 @@ export type Run = {
   templates?: Record<string, string>
   config?: Config
   hash?: string
+  recipe_hash?: string
 }
 export type Dataset = {
   name: string
@@ -87,6 +101,13 @@ export type Job = {
 }
 export type Attempt = {
   attempt: number
+  nodes?: {
+    id: string
+    candidate?: Attempt['candidate']
+    review?: Attempt['review']
+    condition_review?: Attempt['condition_review']
+  }[]
+  rejected_by?: string
   generation_mode?: string
   rejection?: string
   candidate?: {
@@ -166,6 +187,8 @@ export const titles: Record<string, string> = {
   rejected: '반려',
   failed: '실패',
   check: '규칙 검사',
+  'check-solve': '풀이 규칙 검사',
+  'check-caption': '캡션 규칙 검사',
   solve: '풀이 생성',
   caption: '캡션 생성',
   judge_solution: '풀이 검수',
@@ -185,7 +208,8 @@ export const titles: Record<string, string> = {
   not_standalone: '독립성 부족',
 }
 export const kindName = (k: string) => (k === 'caption' ? '캡션' : titles[k] || k)
-export const label = (k: string) => titles[k] || k
+export const label = (k: string) =>
+  titles[k] || k.replace(/^rewrite-/, '다듬기 ').replace(/^review-/, '추가 검수 ')
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(path, {
     signal,

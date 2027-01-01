@@ -1121,6 +1121,17 @@ pre,
 .review small {
   display: block;
 }
+.review details {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.review summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.review details[open] summary {
+  margin-bottom: 10px;
+}
 .checks {
   border-top: 1px solid var(--line);
   padding-top: 10px;

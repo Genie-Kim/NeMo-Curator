@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { ArrowLeft, FlaskConical, LoaderCircle, Save, Square } from 'lucide-react'
-import { api, type Detail, kindName, label } from './api'
+import { api, type Detail, kindName, label, type Workflow } from './api'
+import { has, workflowError } from './workflow'
 import type { Draft, Evaluation, Trial, TrialInput } from './editor-api'
 import { CopyText, Dialog, Notice, Pill, Wait } from './ui'
 import { TrialSample, TrialImages } from './TrialSample'
@@ -107,9 +108,13 @@ function Candidate({
             ).length
             return (
               <div key={a.attempt} className="trial-checks">
+                {a.steps?.length && (
+                  <small className="trial-path">{a.steps.map(label).join(' → ')}</small>
+                )}
                 {a.rejection && (
                   <strong>
-                    {a.attempt}차 · {label(a.rejection)}
+                    {a.attempt}차 · {a.rejected_by && label(a.rejected_by) + ' · '}
+                    {label(a.rejection)}
                   </strong>
                 )}
                 {a.review &&
@@ -232,6 +237,7 @@ export function TrialDialog({
   url,
   dataset,
   draft,
+  original,
   node,
   trial,
   demo,
@@ -241,6 +247,7 @@ export function TrialDialog({
   url: string
   dataset: Detail
   draft: Draft
+  original: Workflow
   node: string
   trial: ReturnType<typeof useTrial>
   demo: boolean
@@ -250,6 +257,9 @@ export function TrialDialog({
   const { current: t, stamp, busy, pending, start, stop, error } = trial
   const [choose, setChoose] = useState(!stamp && !busy)
   const r = t?.result
+  const graph = draft.settings.pipeline.workflow!
+  const canRepeat =
+    !workflowError(graph) && (!r || has(graph, r.kind === 'sft' ? 'solve' : 'caption'))
   const stale = stamp !== JSON.stringify(draft)
   const picker = !t || (!busy && choose)
   const submit = async (v: TrialInput) => {
@@ -269,7 +279,7 @@ export function TrialDialog({
               최근 테스트 보기 · {r.sample_id}
             </button>
           )}
-          <TrialSample {...{ dataset, url, node, draft, submit, pending, demo, error }} />
+          <TrialSample {...{ dataset, url, node, draft, original, submit, pending, demo, error }} />
         </>
       ) : busy ? (
         <>
@@ -290,7 +300,7 @@ export function TrialDialog({
             <div className="actions">
               <button onClick={close}>편집으로 돌아가기</button>
               <button
-                disabled={pending || !!dataset.backend_issue}
+                disabled={!canRepeat || pending || !!dataset.backend_issue}
                 onClick={() => submit(rerunInput(t, draft))}
               >
                 <FlaskConical size={15} />

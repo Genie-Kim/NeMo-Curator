@@ -58,7 +58,9 @@ class Catalog:
         try:
             registry = Registry(ds)
             config, prompts = registry.load()
-            result.update(registry.list(), config=public_config(config.model_dump(mode="json")))
+            result.update(
+                registry.list(), config=public_config(config.model_dump(mode="json"), detail=detail)
+            )
             result["backend_issue"] = backend_issue(config.pipeline.backend)
             if detail:
                 result["templates"] = prompts.templates

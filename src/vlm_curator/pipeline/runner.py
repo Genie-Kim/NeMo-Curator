@@ -51,8 +51,14 @@ def open_backend(config: Config):
     with ExitStack() as stack:
         default = stack.enter_context(_provider(config))
         clients = {}
-        for operation, model in config.pipeline.node_models.items():
-            role = "teacher" if operation in {"solve", "caption"} else "judge"
+        variants = dict(config.pipeline.node_models)
+        if workflow := config.pipeline.workflow:
+            active = {node.id for node in workflow.nodes}
+            variants = {op: model for op, model in variants.items() if op in active}
+            variants.update({n.id: n.model for n in workflow.nodes if n.model is not None})
+        for operation, model in variants.items():
+            teacher = operation in {"solve", "caption"} or operation.startswith("rewrite-")
+            role = "teacher" if teacher else "judge"
             endpoint = getattr(config, role).model_copy(update=model.model_dump())
             variant = config.model_copy(update={role: endpoint})
             clients[operation] = stack.enter_context(_provider(variant))

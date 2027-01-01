@@ -1,4 +1,4 @@
-import type { Attempt, Config } from './api'
+import type { Attempt, Config, Workflow } from './api'
 
 export type ModelRole = 'teacher' | 'judge'
 export const modelRoles = new Map<string, ModelRole>([
@@ -24,7 +24,7 @@ export type Profile = {
 
 export type PipelineSettings = Pick<
   Config['pipeline'],
-  'node_models' | 'workers' | 'candidates' | 'tolerance'
+  'node_models' | 'workers' | 'candidates' | 'tolerance' | 'workflow'
 > & {
   profiles: Profile[]
   profile_mode: 'all' | 'sample'
@@ -41,18 +41,31 @@ export type Variables = { required: string[]; optional: string[] }
 
 export type Recipe = Draft & {
   active: string
+  default_workflow: Workflow
   fields: Record<string, Variables>
   versions: {
     name: string
     parent?: string
     created_at?: number
     note?: string
+    node_count?: number
     source: 'base' | 'manual' | 'optimizer'
   }[]
 }
 
-export function draftOf({ version, revision, templates, settings }: Recipe): Draft {
-  return { version, revision, templates, settings }
+export function draftOf({
+  version,
+  revision,
+  templates,
+  settings,
+  default_workflow,
+}: Recipe): Draft {
+  // Pin the effective graph in newly saved versions even when editing an older recipe.
+  const pipeline = {
+    ...settings.pipeline,
+    workflow: settings.pipeline.workflow ?? default_workflow,
+  }
+  return { version, revision, templates, settings: { ...settings, pipeline } }
 }
 
 export type Choice = {
@@ -74,7 +87,8 @@ export type TrialInput = {
   reuse?: string
 }
 
-type TrialAttempt = Pick<Attempt, 'attempt' | 'rejection' | 'generation_mode'> & {
+type TrialAttempt = Pick<Attempt, 'attempt' | 'rejection' | 'generation_mode' | 'rejected_by'> & {
+  steps?: string[]
   chars?: number
   review?: Pick<NonNullable<Attempt['review']>, 'visual' | 'logic' | 'coverage' | 'standalone'>
   condition_review?: {

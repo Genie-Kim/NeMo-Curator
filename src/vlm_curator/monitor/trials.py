@@ -35,6 +35,10 @@ def _train(
     ds: Dataset, q: str = "", kind: str = "", job_id: int | None = None
 ) -> Iterator[tuple[int, Job]]:
     config, _ = Registry(ds).load()
+    # The draft can restore a branch omitted from the currently active graph.
+    # Expand all dataset-supported tasks for selection, then validate against
+    # the actual draft before performing inference.
+    settings = config.pipeline.model_copy(update={"workflow": None})
     # Include the line number modulo 4096 in a JS-safe ID. A thumbnail lookup can
     # skip decoding images for all but one row out of each 4096 in a large file.
     start = (job_id - 1) % _STRIDE if job_id is not None else 0
@@ -47,8 +51,8 @@ def _train(
             if q.casefold() not in sample.sample_id.casefold():
                 continue
             ids = [identify(ds.data, ref)[0] for ref in sample.images]
-            for job in jobs_for_sample(sample, ids, config.pipeline):
-                if kind and job.kind != kind:
+            for job in jobs_for_sample(sample, ids, settings):
+                if kind and job.kind != kind and not (kind == "caption" and job.kind != "sft"):
                     continue
                 payload = f"{line_no}:{job.model_dump_json()}".encode()
                 key = blake2b(payload, key=_KEY, digest_size=5).digest()
@@ -99,8 +103,12 @@ def test_image(ds: Dataset, run: str | None, job_id: int, index: int) -> tuple[b
 def _attempt(record: dict) -> dict:
     # Do not surface free-form reviewer notes, quoted references, or model evidence.
     safe = {
-        k: record[k] for k in ("attempt", "generation_mode", "rejection", "chars") if k in record
+        k: record[k]
+        for k in ("attempt", "generation_mode", "rejection", "rejected_by", "chars")
+        if k in record
     }
+    if nodes := record.get("nodes"):
+        safe["steps"] = [node["id"] for node in nodes]
     if review := record.get("review"):
         keys = ("visual", "logic", "coverage", "standalone")
         safe["review"] = {k: review[k] for k in keys if k in review}
@@ -112,10 +120,19 @@ def _attempt(record: dict) -> dict:
     return safe
 
 
-def _result(job: Job, result: dict, version: str, model: str) -> dict:
+def _result(job: Job, result: dict, version: str, config: dict) -> dict:
     attempts = result.get("attempts", [])
+    pipeline = config["pipeline"]
+    teacher = config["teacher"]
+    op = "solve" if job.kind == "sft" else "caption"
+    models = [pipeline.get("node_models", {}).get(op, teacher)["model"]]
     text = ""
     if attempts and (candidate := attempts[-1].get("candidate")):
+        workflow = pipeline.get("workflow") or {}
+        overrides = {n["id"]: n.get("model") or teacher for n in workflow.get("nodes", [])}
+        for node in attempts[-1].get("nodes", []):
+            if node["id"].startswith("rewrite-") and node.get("candidate"):
+                models.append(overrides[node["id"]]["model"])
         row = training_row(job, candidate)
         text = row["messages"][-1]["content"] if job.kind == "sft" else row["text"]
         for ref in job.sample.images:
@@ -125,7 +142,7 @@ def _result(job: Job, result: dict, version: str, model: str) -> dict:
         "status": result["status"],
         "version": version,
         "profile": job.profile.name if job.profile else None,
-        "model": model,
+        "model": " → ".join(models),
         "text": text,
         "attempts": [_attempt(a) for a in attempts],
         **({"error": "모델 호출 또는 응답 검증 실패"} if result.get("error") else {}),
@@ -142,10 +159,7 @@ def _checkpoint(path: Path, job_id: int) -> tuple[Job, dict | None]:
             return job, None
         meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
     version = queries.run_metadata(path).get("prompt_version") or "base"
-    op = "solve" if job.kind == "sft" else "caption"
-    cfg = meta["config"]
-    model = cfg["pipeline"].get("node_models", {}).get(op, cfg["teacher"])
-    result = _result(job, json.loads(row["result"]), version, model["model"])
+    result = _result(job, json.loads(row["result"]), version, meta["config"])
     return job, result
 
 
@@ -154,6 +168,9 @@ def _variant(job: Job, config: Config, name: str | None) -> Job:
     settings = config.pipeline
     if not (settings.sft if job.kind == "sft" else job.kind in settings.captions):
         raise ValueError("The selected task is disabled")
+    branch = "solve" if job.kind == "sft" else "caption"
+    if settings.workflow and branch not in settings.workflow.paths():
+        raise ValueError("The selected task is disabled in this workflow")
     if (
         job.kind != "sft"
         and settings.conditioning == "reference"
@@ -215,9 +232,7 @@ def compare(
                 result = generator.run(target, progress)
                 if result.get("fatal"):
                     raise EndpointError("Preview model unavailable")
-        op = "solve" if target.kind == "sft" else "caption"
-        model = cfg.pipeline.node_models.get(op, cfg.teacher)
-        return _result(target, result, label, model.model)
+        return _result(target, result, label, cfg.model_dump(mode="json"))
 
     source = "checkpoint" if before is not None else None
     if baseline and not (before and before["text"]):

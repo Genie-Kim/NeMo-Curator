@@ -99,6 +99,12 @@ def initialize(
         settings["pipeline"].pop("blind_retry")
     if not config.pipeline.node_models:
         settings["pipeline"].pop("node_models")
+    if config.pipeline.workflow is None:
+        settings["pipeline"].pop("workflow")
+    else:
+        settings["pipeline"]["workflow"] = config.pipeline.workflow.model_dump(
+            mode="json", exclude_none=True
+        )
     if not config.pipeline.profiles:
         for key in ("profiles", "profile_mode", "profile_seed"):
             settings["pipeline"].pop(key)

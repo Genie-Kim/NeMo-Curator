@@ -21,8 +21,11 @@ def _base_jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> It
     conditioned = settings.conditioning == "reference"
     if not conditioned:
         sample = sample.model_copy(update={"hints": [], "caption_conditions": []})
-    if settings.sft and sample.question is not None:
+    enabled = {node.op for node in settings.workflow.nodes} if settings.workflow else None
+    if settings.sft and sample.question is not None and (enabled is None or "solve" in enabled):
         yield Job(kind="sft", sample=sample, image_ids=ids)
+    if enabled is not None and "caption" not in enabled:
+        return
     if conditioned and not sample.caption_conditions:
         return
     for kind in settings.captions:

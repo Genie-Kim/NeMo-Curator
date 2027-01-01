@@ -242,6 +242,10 @@ function EventList({ events, open }: { events: Events; open?: (id: number) => vo
   )
 }
 export function Timeline({ url, run, period, revision, open }: ViewProps) {
+  const custom =
+    run.config?.pipeline.workflow?.nodes
+      .filter((n) => n.op === 'rewrite' || n.op === 'review')
+      .map((n) => n.id) ?? []
   const [cursor, set] = useState<number[]>([0]),
     [stage, setStage] = useState('')
   const before = cursor[cursor.length - 1]
@@ -268,7 +272,7 @@ export function Timeline({ url, run, period, revision, open }: ViewProps) {
             }}
           >
             <option value="">모든 단계</option>
-            {operations.map((s) => (
+            {[...operations, ...custom].map((s) => (
               <option key={s} value={s}>
                 {label(s)}
               </option>
@@ -304,16 +308,46 @@ export function Timeline({ url, run, period, revision, open }: ViewProps) {
     </section>
   )
 }
+type StepResult = Pick<Attempt, 'candidate' | 'review' | 'condition_review'>
+
 function Review({ attempt: a }: { attempt: Attempt }) {
-  const v = a.review
   return (
     <article className="review">
       <div className="between">
         <h3>
           {a.attempt}차 시도 {a.generation_mode && <small>· {a.generation_mode}</small>}
         </h3>
-        {a.rejection && <b className="red">{label(a.rejection)}</b>}
+        {a.rejection && (
+          <b className="red">
+            {a.rejected_by && label(a.rejected_by) + ' · '}
+            {label(a.rejection)}
+          </b>
+        )}
       </div>
+      {a.nodes?.length ? (
+        <>
+          <small>{a.nodes.map((n) => label(n.id)).join(' → ')}</small>
+          {a.nodes.map(
+            (n) =>
+              (n.candidate || n.review || n.condition_review) && (
+                <details key={n.id} open={n.id === a.rejected_by}>
+                  <summary>{label(n.id)}</summary>
+                  <NodeResult result={n} />
+                </details>
+              ),
+          )}
+        </>
+      ) : (
+        <NodeResult result={a} />
+      )}
+    </article>
+  )
+}
+
+function NodeResult({ result: a }: { result: StepResult }) {
+  const v = a.review
+  return (
+    <>
       {a.candidate && (
         <p>
           {a.candidate.text || a.candidate.explanation}
@@ -366,7 +400,7 @@ function Review({ attempt: a }: { attempt: Attempt }) {
           <p>{a.condition_review.reason}</p>
         </>
       )}
-    </article>
+    </>
   )
 }
 function PreviewImage({ src, index }: { src: string; index: number }) {

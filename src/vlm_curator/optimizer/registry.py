@@ -1,4 +1,4 @@
-"""Immutable, dataset-local prompt versions with optional generation settings."""
+"""Immutable, dataset-local versions of prompts, generation settings and workflow graphs."""
 
 import json
 import re
@@ -28,6 +28,10 @@ def editable_settings(config: Config) -> dict:
     if not config.pipeline.node_models:
         # Preserve the revision of recipes created before per-node model selection.
         result["pipeline"].pop("node_models")
+    if config.pipeline.workflow is not None:
+        result["pipeline"]["workflow"] = config.pipeline.workflow.model_dump(
+            mode="json", exclude_none=True
+        )
     return result
 
 
@@ -43,8 +47,9 @@ def apply_settings(config: Config, settings: dict) -> Config:
         if key == "pipeline":
             # Omission in an older snapshot means no overrides, even if the current
             # pipeline.toml has acquired some in the meantime.
-            section = {"node_models": {}, **section}
+            section = {"node_models": {}, "workflow": None, **section}
             expected[key].setdefault("node_models", {})
+            expected[key].setdefault("workflow", None)
         if section.keys() != expected[key].keys():
             raise ValueError("Recipe settings incompatible with current backend")
         values[key].update(section)

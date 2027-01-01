@@ -285,6 +285,11 @@ dialog.trial-dialog {
   color: var(--red);
   font-size: 13px;
 }
+.trial-path {
+  width: 100%;
+  color: var(--muted);
+  line-height: 1.6;
+}
 .trial-checks span {
   color: var(--ok);
   font-size: 12px;
@@ -379,4 +384,17 @@ dialog.trial-dialog {
   .dialog-footer button {
     padding: 0 6px;
   }
+}
+.graph-summary {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--soft);
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.graph-summary p {
+  margin: 3px 0 0;
+  color: var(--muted);
 }

@@ -207,6 +207,21 @@ class Prompts:
             filename = "guidance.json" if name == "guidance" else f"{name}.txt"
             (directory / filename).write_text(text + "\n", encoding="utf-8")
 
+    def render_profile(self, profile: Profile, kind: str, feedback: str = "") -> str:
+        """Use the same output requirements for every generation and review node."""
+        return (
+            Template(self.templates["profile"])
+            .substitute(
+                field="explanation" if kind == "sft" else "text",
+                language=profile.language_name,
+                terms=json.dumps(profile.required_terms, ensure_ascii=False),
+                term_map=json.dumps(profile.term_map, ensure_ascii=False),
+                length=profile.length_instruction(kind),
+                feedback=feedback,
+            )
+            .rstrip()
+        )
+
     def render(
         self,
         operation: str,
@@ -222,19 +237,7 @@ class Prompts:
         if profile and operation != "judge_conditions":
             kind = str(values.get("kind", "sft"))
             values["response_language"] = profile.language_name
-            suffix = (
-                "\n\n"
-                + Template(self.templates["profile"])
-                .substitute(
-                    field="explanation" if kind == "sft" else "text",
-                    language=profile.language_name,
-                    terms=json.dumps(profile.required_terms, ensure_ascii=False),
-                    term_map=json.dumps(profile.term_map, ensure_ascii=False),
-                    length=profile.length_instruction(kind),
-                    feedback=feedback,
-                )
-                .rstrip()
-            )
+            suffix = "\n\n" + self.render_profile(profile, kind, feedback)
         # Teacher-only additions are plain text. Never interpolate them or include them
         # in a judge request or an independent blind retry.
         instructions = self.guidance.get(operation, {})
@@ -282,7 +285,7 @@ def _matches_answer(predicted: str, expected: str, tolerance: float) -> bool:
 
 
 def check_solution(candidate: Solution, sample: Sample, *, tolerance: float) -> str | None:
-    """Return the first rejection reason. Only passing candidates go to the visual judge."""
+    """Return the first deterministic rejection reason for the current candidate."""
     if not candidate.answerable:
         return "unanswerable"
     if not sample.gold_answer:

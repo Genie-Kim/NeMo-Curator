@@ -14,6 +14,7 @@ from ..models import Sample
 from ..pipeline.manifest import digest
 from ..pipeline.runner import run, validate
 from ..recipe import Prompts, StandaloneReview
+from ..workflow import resolve_workflow
 from .evaluators import evaluate_many
 
 Target = Literal["solve", "caption"]
@@ -76,6 +77,23 @@ class Meter:
 def for_target(config: Config, target: Target, profile: str | None) -> Config:
     cfg = config.model_copy(deep=True)
     settings = cfg.pipeline
+    if settings.workflow:
+        settings.workflow = settings.workflow.only(target)
+        # The offline evaluator needs a scored review of the final text.
+        # A prior review becomes stale as soon as a rewrite changes its input.
+        required = {"judge_solution" if target == "solve" else "judge_caption"}
+        if target == "caption" and settings.conditioning == "reference":
+            required.add("judge_conditions")
+        reviewed = set()
+        for node in settings.workflow.paths()[target]:
+            if node.op == "rewrite":
+                reviewed.clear()
+            else:
+                reviewed.add(node.op)
+        if missing := required - reviewed:
+            raise ValueError(
+                f"Optimization needs {', '.join(sorted(missing))} after the last generation or rewrite"
+            )
     if target == "solve" and settings.sft:
         settings.captions = []
     elif target == "caption" and settings.captions:
@@ -124,9 +142,10 @@ class TrialSet:
         self.target = target
         self.plan = validate(config, source, prompts=scored(prompts))
         self.jobs = sum(self.plan["jobs"].values())
-        extra = target == "caption" and config.pipeline.conditioning == "reference"
+        path = resolve_workflow(config.pipeline).paths()[target]
+        calls = sum(not node.op.startswith("check-") for node in path)
         self.repeats = repeats
-        self.max_calls = repeats * self.jobs * (3 if extra else 2)
+        self.max_calls = repeats * self.jobs * calls
 
     def measure(self, prompts: Prompts, output: Path, backend: Meter) -> dict:
         audits = []

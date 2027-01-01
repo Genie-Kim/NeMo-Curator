@@ -12,6 +12,7 @@ import {
   useData,
 } from './api'
 import { type Recipe } from './editor-api'
+import { WorkflowSummary } from './WorkflowSummary'
 import { Dialog, Notice, Select } from './ui'
 
 export type Action = { type: 'start' | 'stop' | 'resume'; dataset?: string; run?: Run }
@@ -52,10 +53,12 @@ export function Controls({
   const override = type === 'start' && !!ds && version !== ds.active
   const recipe = useData<Recipe>(override ? datasetUrl(id) + '/recipe?version=' + enc(version) : '')
   const config = resume ? run?.config || ds?.config : override ? recipe.data?.settings : ds?.config
+  const graph = config?.pipeline.workflow ?? recipe.data?.default_workflow
+  const teachers = graph?.nodes.filter((n) => ['solve', 'caption', 'rewrite'].includes(n.op)) ?? []
   const models = new Set(
-    (ds?.config?.pipeline.sft ? ['solve'] : [])
-      .concat(ds?.config?.pipeline.captions.length ? ['caption'] : [])
-      .map((stage) => config?.pipeline.node_models?.[stage]?.model || config?.teacher.model),
+    teachers.map(
+      (n) => n.model?.model || config?.pipeline.node_models?.[n.id]?.model || config?.teacher.model,
+    ),
   )
   const title = stopping ? '생성 중지' : resume ? '생성 재개' : '생성 시작'
   const Icon = stopping ? Square : resume ? RotateCw : Play
@@ -128,9 +131,14 @@ export function Controls({
               <p className="muted">
                 {framework(ds.config.pipeline.backend)} ·{' '}
                 {config ? [...models].join(' / ') : '불러오는 중…'}
+                {graph && ' · 노드 ' + graph.nodes.length + '개'}
               </p>
               {ds.backend_issue && <Notice error>{ds.backend_issue}</Notice>}
               {recipe.error && <Notice error>{recipe.error}</Notice>}
+              <WorkflowSummary
+                graph={graph}
+                reference={ds.config.pipeline.conditioning === 'reference'}
+              />
               {resume ? (
                 <Notice>
                   대기 및 실패 작업만 다시 실행합니다. 원래 실행의 입력과 프롬프트 설정이 일치해야

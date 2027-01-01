@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { History, Save, FlaskConical, PencilLine } from 'lucide-react'
-import { datasetUrl, type Detail, label, useData } from './api'
+import { datasetUrl, type Detail, label, useData, type Workflow } from './api'
 import { draftOf, modelRoles, type Draft, type Recipe } from './editor-api'
 import { Dialog, Wait } from './ui'
 import { NodeEditor } from './NodeEditor'
 import { Flow } from './Flow'
+import { workflowError } from './workflow'
+import { patchPipeline } from './node/fields'
 import { Versions, SaveVersion } from './Versions'
 import { TrialDialog, useTrial } from './Trial'
 
@@ -50,8 +52,26 @@ function changes(base: Recipe, draft: Draft) {
     )
       changed.add(stage)
   }
-  // A changed default still needs saving when all nodes use overrides.
-  return { changed, dirty: changed.size > 0 || defaults.teacher || defaults.judge }
+  const graph = now.pipeline.workflow!
+  const original = before.pipeline.workflow ?? base.default_workflow
+  const links = (g: Workflow, id: string) =>
+    g.edges.filter((e) => e.source === id || e.target === id)
+  for (const node of graph.nodes) {
+    const role = node.op === 'rewrite' ? 'teacher' : node.op === 'review' ? 'judge' : null
+    if (
+      different(
+        original.nodes.find((n) => n.id === node.id),
+        node,
+      ) ||
+      different(links(original, node.id), links(graph, node.id)) ||
+      (role && (profile || (!node.model && defaults[role])))
+    )
+      changed.add(node.id)
+  }
+  return {
+    changed,
+    dirty: changed.size > 0 || defaults.teacher || defaults.judge || different(original, graph),
+  }
 }
 
 const stageName = (stage: string) =>
@@ -98,9 +118,16 @@ function Editing({
 }: Props & { url: string; source: Recipe }) {
   const [base, setBase] = useState(source)
   const [draft, setDraft] = useState<Draft>(() => draftOf(source))
-  const [node, select] = useState(initial)
+  const [node, select] = useState(() =>
+    draft.settings.pipeline.workflow!.nodes.some((n) => n.id === initial) ? initial : '',
+  )
   const [panel, open] = useState<'save' | 'versions' | 'trial' | ''>('')
-  const [message, tell] = useState('')
+  const [message, tell] = useState(
+    initial && !node
+      ? '활성 버전에 이 노드가 없습니다. 버전 관리에서 실행 당시 버전을 불러올 수 있습니다.'
+      : '',
+  )
+  const issue = workflowError(draft.settings.pipeline.workflow!)
   const trial = useTrial(url)
   const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
   const active = dataset.active || base.active
@@ -143,13 +170,22 @@ function Editing({
   }
   const dismiss = () => open('')
   const test = (
-    <button onClick={() => open('trial')}>
+    <button
+      disabled={!!issue && !trial.busy}
+      title={issue || undefined}
+      onClick={() => open('trial')}
+    >
       <FlaskConical size={16} />
       {trial.busy ? '테스트 진행 중' : '샘플 테스트'}
     </button>
   )
   const save = (
-    <button className="primary" onClick={() => open('save')}>
+    <button
+      className="primary"
+      disabled={!!issue}
+      title={issue || undefined}
+      onClick={() => open('save')}
+    >
       <Save size={16} />새 버전 저장
     </button>
   )
@@ -191,11 +227,17 @@ function Editing({
           </p>
         )}
         <Flow
+          key={draft.version}
           config={config}
           templates={draft.templates}
           run={null}
           select={select}
           changed={changed}
+          defaultWorkflow={base.default_workflow}
+          onWorkflowChange={(workflow) => {
+            tell('')
+            setDraft((previous) => patchPipeline(previous, { workflow }))
+          }}
         />
       </Dialog>
       {node && (
@@ -246,6 +288,7 @@ function Editing({
         <TrialDialog
           url={url}
           dataset={dataset}
+          original={base.settings.pipeline.workflow ?? base.default_workflow}
           draft={draft}
           node={node}
           trial={trial}

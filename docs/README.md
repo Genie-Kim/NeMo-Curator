@@ -8,7 +8,7 @@
 |---|---|---|
 | 1 | 데이터셋별로 폴더를 만들고 이미지와 JSONL을 준비한다. | [작업 공간](datasets.md) · [예제 3종](../datasets/README.md) · [입출력 규격](data.md) |
 | 2 | 실행 환경을 선택하고 모델을 연결한다. | [Docker와 호스트 모니터](monitor.md) · [Codex CLI](codex-luna.md) · [NVIDIA 백엔드](nvidia.md) |
-| 3 | 생성·검수 노드를 편집하고 같은 샘플에서 결과를 비교한다. | [노드 편집과 버전 전환](editor.md) · [CLI 프롬프트 실험](prompts.md) |
+| 3 | 노드를 추가·삭제하고 연결 순서와 프롬프트를 바꾼 뒤 샘플을 비교한다. | [그래프 편집과 버전 전환](editor.md) · [CLI 프롬프트 실험](prompts.md) |
 | 4 | 전체 데이터셋을 생성하고 진행 상황과 결과를 확인한다. | [대시보드에서 실행 관리](monitor.md#4-실행과-결과-읽기) · [CLI 실행과 복구](operations.md) |
 
 ## 생성 품질을 조정할 때
@@ -23,6 +23,8 @@
 코드를 수정하려면 [모듈 구성과 테스트](development.md), NVIDIA의 공개 레시피와 채택 기준은 [설계 배경](background.md)을 참고한다.
 
 ## 데이터가 이동하는 경로
+
+아래는 기본 구성이다. 데이터셋별 [파이프라인 편집기](editor.md)에서 풀이와 캡션 경로를 각각 구성할 수 있다.
 
 ```mermaid
 flowchart TD

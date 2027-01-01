@@ -12,6 +12,7 @@ from ..optimizer.registry import (
     revision,
 )
 from ..recipe import Prompts, TemplateError
+from ..workflow import default_workflow
 from .controller import MAX_WORKERS, ConflictError
 
 
@@ -44,6 +45,11 @@ def _history(registry: Registry) -> list[dict]:
             # A damaged snapshot must not block rollback to another version.
             continue
         entry = {"name": name, "source": meta.get("source", "optimizer")}
+        settings = meta.get("settings")
+        pipeline = settings.get("pipeline") if isinstance(settings, dict) else None
+        graph = pipeline.get("workflow") if isinstance(pipeline, dict) else None
+        if isinstance(graph, dict) and isinstance(graph.get("nodes"), list):
+            entry["node_count"] = len(graph["nodes"])
         for field in ("parent", "note", "created_at"):
             if field in meta:
                 entry[field] = meta[field]
@@ -68,6 +74,7 @@ def describe(ds: Dataset, version: str | None = None) -> dict:
         "revision": revision(config, prompts),
         "templates": prompts.source_templates,
         "settings": editable_settings(config),
+        "default_workflow": default_workflow(pipeline).model_dump(mode="json", exclude_none=True),
         "fields": fields,
         "versions": _history(registry),
     }
@@ -78,6 +85,10 @@ def _settings_issue(exc: ValidationError) -> str:
     issue = exc.errors(include_input=False, include_context=False)[0]
     path = issue["loc"]
     messages = {
+        "workflow": (
+            "노드와 연결을 확인하세요. 입력부터 저장까지 각 경로를 순환 없이 연결하고 "
+            "추가 노드마다 지시문과 올바른 모델 설정을 지정하세요."
+        ),
         "node_models": (
             "노드 이름과 모델 설정을 확인하세요. Codex는 model, effort가 필요하고 "
             "다른 백엔드는 model, temperature, max_tokens가 필요합니다."

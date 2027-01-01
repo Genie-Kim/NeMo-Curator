@@ -20,9 +20,8 @@ from .profiles import Effort
 @dataclass(frozen=True)
 class Request:
     role: Literal["teacher", "judge"]
-    operation: Literal[
-        "solve", "judge_solution", "caption", "judge_caption", "judge_conditions", "propose"
-    ]
+    # Stable operation name or validated workflow node id, also used for routing.
+    operation: str
     prompt: str
     images: tuple[str, ...]
     schema: type[BaseModel]

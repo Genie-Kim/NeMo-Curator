@@ -21,6 +21,7 @@ import 'pretendard/dist/web/variable/pretendardvariable.css'
 import './style.css'
 import './graph.css'
 import './editor.css'
+import './workflow.css'
 
 function Help({ close }: { close: () => void }) {
   return (

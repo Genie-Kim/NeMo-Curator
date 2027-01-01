@@ -2,45 +2,18 @@
 
 import tomllib
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, ValidationInfo, field_validator, model_validator
 
+from .model_settings import CodexModel, OpenAIModel, Settings, Temperature, TokenLimit
+from .model_settings import ModelSettings as ModelSettings
 from .profiles import Effort, Profile
+from .workflow import Workflow
 
 Conditioning = Literal["blind", "reference"]
 Node = Literal["solve", "caption", "judge_solution", "judge_caption", "judge_conditions"]
-Temperature = Annotated[float, Field(ge=0, le=2)]
-TokenLimit = Annotated[int, Field(ge=1)]
-
-
-class Settings(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid", str_strip_whitespace=True, allow_inf_nan=False, hide_input_in_errors=True
-    )
-
-
-class ModelSettings(Settings):
-    model: str = Field(min_length=1)
-
-    @field_validator("model")
-    @classmethod
-    def valid_model(cls, value: str) -> str:
-        if value.startswith("-") or not value.isprintable():
-            raise ValueError("Invalid model name")
-        return value
-
-
-class OpenAIModel(ModelSettings):
-    """A node may replace generation parameters, never its connection or credentials."""
-
-    temperature: Temperature
-    max_tokens: TokenLimit
-
-
-class CodexModel(ModelSettings):
-    effort: Effort
 
 
 class Endpoint(OpenAIModel):
@@ -90,6 +63,24 @@ class PipelineSettings(Settings):
     )
     prompt_dir: Path | None = None
     image_root: Path | None = None
+    workflow: Workflow | None = None
+
+    @field_validator("workflow")
+    @classmethod
+    def check_workflow(cls, value: Workflow | None, info: ValidationInfo) -> Workflow | None:
+        if value is None:
+            return None
+        operations = {node.op for node in value.nodes}
+        if "solve" in operations and not info.data.get("sft"):
+            raise ValueError("SFT generation is disabled for this dataset")
+        if "caption" in operations and not info.data.get("captions"):
+            raise ValueError("Caption generation is disabled for this dataset")
+        if info.data.get("conditioning") != "reference" and "judge_conditions" in operations:
+            raise ValueError("Condition review requires reference conditioning")
+        expected = CodexModel if info.data.get("backend") == "codex" else OpenAIModel
+        if any(node.model is not None and type(node.model) is not expected for node in value.nodes):
+            raise ValueError("Workflow models must match the selected backend")
+        return value
 
     @field_validator("node_models")
     @classmethod

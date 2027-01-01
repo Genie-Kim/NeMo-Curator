@@ -49,8 +49,11 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
             sha256(base64.b64decode(block["image_url"]["url"].split(",", 1)[1])).hexdigest()
             for block in blocks[:-1]
         )
-        row = index[images, op in ("solve", "judge_solution")]
         prompt = blocks[-1]["text"]
+        candidate = None
+        if op not in {"solve", "caption"}:
+            candidate = json.loads(prompt.rsplit("<candidate>", 1)[1].split("</candidate>", 1)[0])
+        row = index[images, op == "solve" or (candidate is not None and "answer" in candidate)]
         if delay:
             time.sleep(delay * (0.7 + 0.8 * sha256(payload).digest()[0] / 255))
         if fail_label and op == "solve" and row["sample"]["sample_id"] == "t-label":
@@ -60,9 +63,22 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
             first = "<reference>" in prompt or "<conditions>" in prompt
             reply = attempts[0 if first else -1]["candidate"]
         else:
-            candidate = json.loads(prompt.split("<candidate>", 1)[1].split("</candidate>", 1)[0])
             record = next(a for a in attempts if a["candidate"] == candidate)
-            reply = record["condition_review" if op == "judge_conditions" else "review"]
+            # Offline replay cannot invent a rewrite or a missing review. Reuse the
+            # candidate and reject conservatively if reordered checks lack a fixture.
+            if op.startswith("rewrite-"):
+                reply = record["candidate"]
+            elif op == "judge_conditions":
+                reply = record.get("condition_review") or dict(checks=[], reason="No demo review")
+            else:
+                reply = record.get("review") or dict(
+                    visual=False,
+                    logic=False,
+                    coverage=False,
+                    standalone=False,
+                    source_mention="",
+                    reason="No demo review",
+                )
         return 200, {"choices": [{"message": {"content": json.dumps(reply)}}]}
     except (ValueError, LookupError, TypeError, AttributeError, StopIteration):
         return 422, {"error": "No matching demo fixture"}

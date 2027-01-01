@@ -3,6 +3,7 @@ import { GitBranch, History, RotateCcw, Check } from 'lucide-react'
 import { api, date, enc, useData } from './api'
 import { type Draft, type Recipe } from './editor-api'
 import { Dialog, Notice, Wait } from './ui'
+import { WorkflowSummary } from './WorkflowSummary'
 
 type Shared = { url: string; close: () => void }
 export function SaveVersion({
@@ -41,9 +42,14 @@ export function SaveVersion({
         }}
       >
         <p>
-          <b>{draft.version}</b>에서 수정한 프롬프트와 설정을 이 데이터셋의 새 버전으로 저장합니다.
-          활성 버전은 유지됩니다.
+          <b>{draft.version}</b>에서 편집한 노드 {draft.settings.pipeline.workflow?.nodes.length}
+          개와 연결 순서, 배치, 프롬프트, 모델 설정을 이 데이터셋의 새 버전으로 저장합니다. 활성
+          버전은 유지됩니다.
         </p>
+        <WorkflowSummary
+          graph={draft.settings.pipeline.workflow}
+          reference={'judge_conditions' in draft.templates}
+        />
         <label>
           버전 이름
           <input
@@ -187,6 +193,7 @@ export function Versions({
                   <small>
                     {{ base: '기본 파일', manual: '직접 저장', optimizer: 'Optimizer' }[v.source]}
                     {v.created_at && ' · ' + date(v.created_at)}
+                    {v.node_count && ' · 노드 ' + v.node_count + '개'}
                     {v.parent && (
                       <>
                         {' '}

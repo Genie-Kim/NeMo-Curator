@@ -1,0 +1,218 @@
+.flow.wiring .flow-title {
+  flex-wrap: wrap;
+}
+.flow.wiring .flow-actions {
+  margin-left: auto;
+}
+.flow.wiring .actions.graph-tools {
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+.graph-tools button.graph-add {
+  border-color: color-mix(in srgb, var(--primary), var(--card) 70%);
+  color: var(--primary);
+  background: var(--tint);
+}
+.graph-tools button.graph-add:hover {
+  background: color-mix(in srgb, var(--primary) 15%, var(--tint));
+}
+.graph-tools .bare,
+.node-tools .bare {
+  width: 30px;
+  height: 30px;
+}
+.node-tools .bare svg {
+  width: 16px;
+  height: 16px;
+}
+.node-tools {
+  display: flex;
+  gap: 2px;
+}
+.node-tools button.bare:not(:disabled):hover {
+  color: var(--primary);
+  background: var(--tint);
+}
+.node-tools button.bare.remove-node:hover {
+  color: var(--red);
+  background: var(--red-bg);
+}
+.canvas .node-tools {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shade);
+  pointer-events: none;
+  opacity: 0;
+}
+.canvas .node:hover .node-tools,
+.canvas .node:focus-within .node-tools,
+.canvas .react-flow__node:focus .node-tools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.flow.wiring .react-flow__handle {
+  width: 14px;
+  height: 14px;
+  transition: box-shadow 120ms;
+}
+.flow.wiring .react-flow__handle:hover,
+.flow.wiring .react-flow__handle.valid {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 8px var(--tone);
+}
+.flow.wiring .react-flow__connection-path,
+.flow.wiring .react-flow__edge:hover .react-flow__edge-path,
+.flow.wiring .react-flow__edge:focus .react-flow__edge-path {
+  stroke: var(--primary) !important;
+  stroke-width: 3px !important;
+}
+.graph-palette .dialog-body {
+  gap: 14px;
+}
+.graph-palette label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 580;
+}
+.graph-palette .select select {
+  width: 100%;
+  max-width: none;
+}
+.graph-palette .palette-grid {
+  display: grid;
+  gap: 8px;
+}
+.graph-palette .palette-item {
+  white-space: normal;
+  text-align: left;
+  padding: 13px 14px;
+  gap: 12px;
+  justify-content: start;
+  border-radius: 12px;
+}
+.graph-palette .palette-item:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--tint);
+}
+.palette-item span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  background: var(--tint);
+  color: var(--primary);
+  border-radius: 9px;
+}
+.palette-item div {
+  flex: 1;
+}
+.palette-item small {
+  display: block;
+  font-weight: 450;
+}
+.palette-item b {
+  font-size: 15px;
+}
+.wire-header {
+  font-size: 14px;
+  padding: 10px 12px;
+  background: var(--soft);
+  border-radius: 10px;
+}
+.panel-foot span.touch-help {
+  display: none;
+}
+.mobile-workflow-row {
+  display: flex;
+  max-width: 420px;
+  width: 100%;
+  align-items: center;
+}
+@media (pointer: coarse) {
+  .canvas .node-tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (max-width: 820px) {
+  .flow.wiring .flow-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .flow.wiring .actions.graph-tools {
+    gap: 1px;
+  }
+  .graph-tools .small {
+    padding: 0 7px;
+    gap: 5px;
+    margin-right: 3px;
+  }
+  .flow:not(.fullscreen) .panel-foot .wire-help {
+    display: none;
+  }
+  .flow:not(.fullscreen) .panel-foot .touch-help {
+    display: flex;
+  }
+  .mobile-workflow-row:has(+ .mobile-workflow-row) {
+    margin-bottom: 12px;
+  }
+  .wiring .mobile-workflow-row {
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shade);
+    border-radius: 10px;
+  }
+  .wiring .compact-steps .compact-step.node {
+    padding: 10px;
+    gap: 8px;
+    border: none;
+    box-shadow: none;
+  }
+  .mobile-workflow-row .node-tools {
+    padding-right: 4px;
+    gap: 0;
+  }
+  .mobile-workflow-row .node-tools .bare {
+    width: 32px;
+    height: 38px;
+  }
+  .wiring .compact-step em {
+    font-size: 0;
+    flex: none;
+    background: var(--primary);
+    border-radius: 50%;
+    height: 6px;
+    width: 6px;
+  }
+  .wiring .compact-step .node-top b {
+    font-size: 14px;
+  }
+}
+@media (max-width: 420px) {
+  .graph-tools .small svg,
+  .wiring .compact-step > svg {
+    display: none;
+  }
+  .graph-tools .bare,
+  .node-tools .bare {
+    width: 26px;
+  }
+  .wiring .compact-steps {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+  .graph-palette .dialog-body {
+    padding: 14px;
+  }
+}

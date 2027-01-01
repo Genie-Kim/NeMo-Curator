@@ -1,6 +1,8 @@
 import { Fragment, useState, useMemo, useCallback, useEffect } from 'react'
 import {
   ReactFlow,
+  BaseEdge,
+  MarkerType,
   Handle,
   Position,
   Background,
@@ -9,10 +11,14 @@ import {
   type Node,
   type NodeProps,
   type Edge,
+  type EdgeProps,
   type ReactFlowInstance,
 } from '@xyflow/react'
 import {
   ArrowDown,
+  AlertTriangle,
+  MousePointer2,
+  WandSparkles,
   ChevronRight,
   ClipboardCheck,
   ScanSearch,
@@ -29,8 +35,28 @@ import {
   PencilLine,
   type LucideIcon,
 } from 'lucide-react'
-import { type Config, type Run, type Model, label, num, framework } from './api'
+import {
+  type Config,
+  type Run,
+  type Model,
+  type Workflow,
+  type WorkflowNode,
+  num,
+  framework,
+} from './api'
 import { Dialog, CopyText, Notice } from './ui'
+import { GraphContext, NodeTools, useGraphEdit } from './workflow-tools'
+import {
+  branches,
+  branchName,
+  connect,
+  has,
+  path,
+  stageTitle,
+  workflowError,
+  type Wire,
+  type Branch,
+} from './workflow'
 import '@xyflow/react/dist/style.css'
 
 type Step = {
@@ -44,15 +70,15 @@ type Step = {
   explanation: string
   retry?: string
   model?: Model
-  left: boolean
-  right: boolean
+  prompt?: string
 }
 type Card = Node<{ step: Step; count: number; changed?: boolean }, 'step'>
 function StepCard({ data, selected }: NodeProps<Card>) {
   const { step: s, count } = data
   return (
     <div className={`node ${s.group} ${selected ? 'chosen' : ''} ${count ? 'active-node' : ''}`}>
-      {s.left && <Handle type="target" position={Position.Left} />}
+      <NodeTools id={s.id} />
+      {s.id !== 'loading' && <Handle type="target" position={Position.Left} />}
       <div className="node-top">
         <span>
           <s.icon size={17} />
@@ -68,170 +94,163 @@ function StepCard({ data, selected }: NodeProps<Card>) {
         </div>
       </div>
       {count > 0 && <span className="node-count">{count}건 처리 중</span>}
-      {s.right && <Handle type="source" position={Position.Right} />}
+      {s.id !== 'exporting' && <Handle type="source" position={Position.Right} />}
     </div>
   )
 }
 const nodeTypes = { step: StepCard }
-function recipe(config: Config, run?: Run | null) {
+function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
   const p = config.pipeline,
-    ref = p.conditioning === 'reference',
-    caption = p.captions.length > 0
-  const steps: Card[] = [],
-    edges: Edge[] = []
-  const add = (
-    stage: string,
-    group: string,
-    icon: LucideIcon,
-    title: string,
-    hint: string,
-    role: string,
-    explanation: string,
-    x: number,
-    y: number,
-    prev: string[],
-    model?: Model,
-    retry?: string,
-  ) => {
-    const id = stage === 'check' ? 'check-' + prev[0] : stage
-    const step = {
-      id,
-      stage,
-      group,
-      icon,
-      title,
-      hint,
-      role,
-      explanation,
-      model,
-      retry,
-      left: !!prev.length,
-      right: id !== 'exporting',
+    ref = p.conditioning === 'reference'
+  const { id, op } = node
+  const base = { id, stage: id, title: stageTitle(id) }
+  if (op === 'loading')
+    return {
+      ...base,
+      group: 'input',
+      icon: Database,
+      hint: run?.rows ? num(run.rows) + '개 샘플' : 'train.jsonl',
+      role: 'Input',
+      explanation:
+        '입력 검증과 중복 제거 후 작업마다 이미지 1~2장을 읽습니다. 같은 샘플에서도 풀이, 캡션, 프로필에 따라 여러 작업이 생길 수 있습니다.',
     }
-    const count =
-      (stage === 'check' && mixed ? run?.checks?.[id] || 0 : run?.stages[stage] || 0) +
-      (retry ? run?.stages[retry] || 0 : 0)
-    steps.push({
-      id,
-      type: 'step',
-      data: { step, count },
-      position: { x: x * 214, y },
-      ariaLabel: title,
-      selectable: true,
-    })
-    prev.forEach((source) =>
-      edges.push({
-        id: source + ':' + id,
-        source,
-        target: id,
-        animated: count > 0,
-        style: { stroke: count ? 'var(--primary)' : 'var(--edge)', strokeWidth: 2.2 },
-      }),
-    )
-    return id
+  if (op === 'exporting')
+    return {
+      ...base,
+      group: 'output',
+      icon: FileOutput,
+      hint: run?.total ? num(run.counts.accepted) + '건 채택' : 'JSONL',
+      role: 'Output',
+      explanation:
+        '최종 후보는 규칙 검사를 통과해야 합니다. 풀이와 캡션은 각각 sft.jsonl, pretrain.jsonl에 저장하고 시도별 후보와 검수 결과는 audit.jsonl에 기록합니다.',
+    }
+  if (op.startsWith('check-')) {
+    const qa = op === 'check-solve'
+    return {
+      ...base,
+      stage: 'check',
+      group: 'local',
+      icon: ListChecks,
+      hint: qa ? '정답 · 근거 · 형식' : '빈 캡션 · 형식',
+      role: 'Local',
+      explanation:
+        (qa
+          ? '정답과 별칭을 대조하고 이미지별 근거를 확인합니다. 허용 오차는 ' +
+            p.tolerance +
+            '입니다.'
+          : '비어 있는 문장과 숨은 추론 태그를 검사합니다.') +
+        (ref ? ' 참조 정보의 출처를 노출한 후보를 걸러냅니다.' : '') +
+        ' 프로필이 있다면 길이와 언어, 필수 용어도 검사합니다.',
+    }
   }
-  const mixed = p.sft && caption,
-    ends: string[] = []
-  const first = add(
-    'loading',
-    'input',
-    Database,
-    '입력 데이터',
-    run?.rows ? num(run.rows) + '개 샘플' : 'train.jsonl',
-    'Input',
-    '입력 검증과 중복 제거 후 작업마다 이미지 1~2장을 읽습니다. 같은 샘플에서도 풀이, 캡션, 프로필에 따라 여러 작업이 생길 수 있습니다.',
-    0,
-    0,
-    [],
-  )
-  for (const qa of [true, false]) {
-    if (qa ? !p.sft : !caption) continue
-    const op = qa ? 'solve' : 'caption',
-      judge = qa ? 'judge_solution' : 'judge_caption',
-      teacherModel = p.node_models?.[op] || config.teacher,
-      judgeModel = p.node_models?.[judge] || config.judge,
-      conditionsModel = p.node_models?.judge_conditions || config.judge,
-      y = mixed ? (qa ? -109 : 109) : 0
-    const generate = add(
-      op,
-      qa ? 'solve' : 'caption',
-      qa ? Sparkles : Image,
-      label(op),
-      teacherModel.model,
-      'Teacher',
-      ref
-        ? qa
+  const teacher = ['solve', 'caption', 'rewrite'].includes(op)
+  const model = node.model || p.node_models?.[id] || (teacher ? config.teacher : config.judge)
+  const llm = { ...base, model, hint: model.model, role: teacher ? 'Teacher' : 'Judge' }
+  if (op === 'solve' || op === 'caption')
+    return {
+      ...llm,
+      group: op,
+      icon: op === 'solve' ? Sparkles : Image,
+      retry: p.blind_retry ? 'retry_' + op : undefined,
+      explanation: ref
+        ? op === 'solve'
           ? '정답과 힌트를 참고해 이미지와 질문만으로 이해할 수 있는 풀이를 생성합니다.'
           : '필수 사실과 위치 조건을 참고해 이미지에 근거한 캡션을 생성합니다.'
         : '비공개 참조를 제공하지 않고 이미지를 바탕으로 생성합니다.',
-      1,
-      y,
-      [first],
-      teacherModel,
-      p.blind_retry ? 'retry_' + op : undefined,
-    )
-    const check = add(
-      'check',
-      'local',
-      ListChecks,
-      '규칙 검사',
-      qa ? '정답 · 근거 · 형식' : '빈 캡션 · 형식',
-      'Local',
-      (qa
-        ? '정답과 별칭을 대조하고 이미지별 근거를 확인합니다. 허용 오차는 ' +
-          p.tolerance +
-          '입니다.'
-        : '비어 있는 문장과 숨은 추론 태그를 검사합니다.') +
-        (ref ? ' 참조 정보의 출처를 노출한 후보를 걸러냅니다.' : '') +
-        ' 프로필이 있다면 길이와 언어, 필수 용어도 검사합니다.',
-      2,
-      y,
-      [generate],
-    )
-    const inspect = add(
-      judge,
-      'judge',
-      ScanSearch,
-      label(judge),
-      judgeModel.model,
-      'Judge',
-      '정답과 힌트를 숨긴 상태에서 이미지와 생성 후보를 대조합니다. 시각적 근거, 논리와 질문 충족 여부를 확인합니다.' +
-        (ref ? ' 독립적인 서술인지, 주어진 조건을 언급했는지도 검사합니다.' : ''),
-      3,
-      y,
-      [check],
-      judgeModel,
-    )
-    ends.push(
-      !qa && ref
-        ? add(
-            'judge_conditions',
-            'judge',
-            ClipboardCheck,
-            '조건 검수',
-            conditionsModel.model,
-            'Judge',
-            '캡션에 들어가야 할 사실이 이미지와 일치하는지, 위치와 필수 내용이 정확한지 따로 확인합니다.',
-            4,
-            y,
-            [inspect],
-            conditionsModel,
-          )
-        : inspect,
-    )
+    }
+  if (op === 'rewrite' || op === 'review')
+    return {
+      ...llm,
+      group: teacher ? 'rewrite' : 'judge',
+      icon: teacher ? WandSparkles : ScanSearch,
+      prompt: node.prompt || undefined,
+      explanation: teacher
+        ? '이미지와 직전 생성 결과를 바탕으로 문장을 다시 씁니다. 정답과 비공개 조건은 전달하지 않습니다.'
+        : '추가 지시문에 따라 이미지와 직전 생성 결과를 검수합니다. 정답과 비공개 조건은 전달하지 않습니다.',
+    }
+  return {
+    ...llm,
+    group: 'judge',
+    icon: op === 'judge_conditions' ? ClipboardCheck : ScanSearch,
+    explanation:
+      op === 'judge_conditions'
+        ? '캡션에 들어가야 할 사실이 이미지와 일치하는지, 위치와 필수 내용이 정확한지 따로 확인합니다.'
+        : '정답과 힌트를 숨긴 상태에서 이미지와 생성 후보를 대조합니다. 시각적 근거, 논리와 질문 충족 여부를 확인합니다.' +
+          (ref ? ' 독립적인 서술인지, 주어진 조건을 언급했는지도 검사합니다.' : ''),
   }
-  add(
-    'exporting',
-    'output',
-    FileOutput,
-    '결과 저장',
-    run?.total ? num(run.counts.accepted) + '건 채택' : 'JSONL',
-    'Output',
-    '검수를 통과한 풀이와 캡션을 각각 sft.jsonl, pretrain.jsonl에 저장합니다. 시도별 후보와 검수 결과는 audit.jsonl에 따로 기록합니다.',
-    caption && ref ? 5 : 4,
-    0,
-    ends,
+}
+
+// A straight edge across another card makes a reordered path look unchanged.
+// Use separate lanes for outgoing and returning wires on the same row.
+function Detour({
+  id,
+  sourceX: sx,
+  sourceY: sy,
+  targetX: tx,
+  targetY: ty,
+  data,
+  ...edge
+}: EdgeProps) {
+  const direction = tx < sx ? -1 : 1
+  const lane =
+    direction > 0
+      ? Math.min(sy, ty) - Number(data?.offset)
+      : Math.max(sy, ty) + Number(data?.offset)
+  const path = [
+    `M ${sx} ${sy} C ${sx + 38} ${sy} ${sx + 6} ${lane} ${sx + 24 + direction * 18} ${lane}`,
+    `H ${tx - 24 - direction * 18} C ${tx - 6} ${lane} ${tx - 38} ${ty} ${tx} ${ty}`,
+  ].join(' ')
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      style={edge.style}
+      markerEnd={edge.markerEnd}
+      interactionWidth={edge.interactionWidth}
+    />
   )
+}
+const edgeTypes = { detour: Detour }
+
+function recipe(graph: Workflow, config: Config, run: Run | null, changed?: Set<string>) {
+  const steps = graph.nodes.map<Card>((node) => {
+    const step = describe(config, node, run)
+    const stage = step.stage
+    const count =
+      (stage === 'check' && run?.checks ? run.checks[node.id] || 0 : run?.stages[stage] || 0) +
+      (step.retry ? run?.stages[step.retry] || 0 : 0)
+    return {
+      id: node.id,
+      type: 'step',
+      data: { step, count, changed: changed?.has(node.id) },
+      position: { x: node.x, y: node.y },
+      ariaLabel: step.title,
+    }
+  })
+  const edges = graph.edges.map<Edge>(({ source, target }) => {
+    const from = steps.find((s) => s.id === source)!.position
+    const to = steps.find((s) => s.id === target)!
+    const active = !!to.data.count
+    const back = to.position.x < from.x + 174
+    const crossing = steps.some(
+      ({ position }) =>
+        position.x > from.x && position.x < to.position.x && Math.abs(from.y - position.y) < 120,
+    )
+    const detour = (back || crossing) && Math.abs(from.y - to.position.y) < 145
+    const color = active ? 'var(--primary)' : 'var(--edge)'
+    return {
+      id: source + ':' + target,
+      type: detour ? 'detour' : back ? 'smoothstep' : 'default',
+      data: { offset: 92 + 18 * (Math.abs(Math.round(from.x / 230)) % 2) },
+      source,
+      target,
+      animated: active,
+      ariaLabel: stageTitle(source) + ' → ' + stageTitle(target),
+      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
+      interactionWidth: 22,
+      style: { stroke: color, strokeWidth: 2.2 },
+    }
+  })
   return { steps, edges }
 }
 function StepDetail({
@@ -249,7 +268,7 @@ function StepDetail({
 }) {
   const [op, set] = useState(s.stage)
   const guidance = templates.guidance ? JSON.parse(templates.guidance)[op] : null
-  const prompt = templates[op]
+  const prompt = s.prompt || templates[op]
   return (
     <Dialog side title={s.title} close={close}>
       <div className="facts">
@@ -275,9 +294,9 @@ function StepDetail({
         )}
         {run?.hash && (
           <>
-            <span>프롬프트 버전</span>
+            <span>파이프라인 버전</span>
             <b>
-              {run.version} · {run.hash.slice(0, 10)}
+              {run.version} · {(run.recipe_hash ?? run.hash).slice(0, 10)}
             </b>
           </>
         )}
@@ -305,12 +324,15 @@ function StepDetail({
             </div>
           )}
           <small className="muted">
-            {run?.hash ? '실행 시 저장한 템플릿' : '활성 템플릿'} · {op}.txt
+            {s.prompt
+              ? '노드 지시문 · ' + op
+              : (run?.hash ? '실행 시 저장한 템플릿' : '활성 템플릿') + ' · ' + op + '.txt'}
           </small>
           <pre className="prompt">
-            {prompt
-              .split(/(\$\{[a-z_]+\}|\$[a-z_]+)/g)
-              .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
+            {s.prompt ||
+              prompt
+                .split(/(\$\{[a-z_]+\}|\$[a-z_]+)/g)
+                .map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}
           </pre>
           {guidance && (
             <>
@@ -335,30 +357,50 @@ function StepDetail({
     </Dialog>
   )
 }
-export function Flow({
-  config,
-  templates,
-  run,
-  edit,
-  select,
-  changed,
-}: {
+// Leave room above the top row for node actions and status badges.
+const fit = { padding: { top: '42px', bottom: '38px', x: 0.075 }, maxZoom: 1.2 } as const
+
+type Props = {
   config: Config
   templates: Record<string, string>
   run: Run | null
   edit?: (id: string) => void
   select?: (id: string) => void
   changed?: Set<string>
-}) {
+  onWorkflowChange?: (workflow: Workflow) => void
+  defaultWorkflow?: Workflow
+}
+
+export function Flow(props: Props) {
+  const graph = props.config.pipeline.workflow
+  if (!graph) return <Notice error>파이프라인 구성을 불러오지 못했습니다.</Notice>
+  return <Graph {...props} graph={graph} />
+}
+
+function Graph({
+  graph,
+  config,
+  templates,
+  run,
+  edit,
+  select,
+  changed,
+  onWorkflowChange,
+  defaultWorkflow,
+}: Props & { graph: Workflow }) {
   const [large, setLarge] = useState(false)
-  const [branch, setBranch] = useState('solve')
+  const [branch, setBranch] = useState<Branch>('solve')
   const [id, setId] = useState('')
+  const [warning, warn] = useState('')
+  const active = branches.filter((b) => has(graph, b))
+  const visible = active.includes(branch) ? branch : active[0]
+  const tools = useGraphEdit(graph, defaultWorkflow, onWorkflowChange, visible, setBranch)
+  const editing = !!tools
   const pick = (node: string) => (select && node !== 'exporting' ? select(node) : setId(node))
-  const { steps, edges } = useMemo(() => {
-    const graph = recipe(config, run)
-    for (const node of graph.steps) node.data.changed = changed?.has(node.id)
-    return graph
-  }, [config, run, changed])
+  const { steps, edges } = useMemo(
+    () => recipe(graph, config, run, changed),
+    [graph, config, run, changed],
+  )
   const [nodes, setNodes, change] = useNodesState<Card>(steps)
   const [editor, setEditor] = useState<ReactFlowInstance<Card, Edge>>()
   const init = useCallback((i: ReactFlowInstance<Card, Edge>) => setEditor(i), [])
@@ -366,16 +408,21 @@ export function Flow({
     setNodes((old) =>
       steps.map((s) => {
         const prev = old.find((n) => s.id === n.id)
-        return prev ? { ...prev, data: s.data } : s
+        if (!prev) return s
+        return { ...prev, data: s.data, position: editing ? s.position : prev.position }
       }),
     )
-  }, [steps, setNodes])
+  }, [steps, setNodes, editing])
   useEffect(() => {
     if (!editor) return
-    const resize = () => editor.fitView({ padding: 0.065, maxZoom: 1.2 })
+    const resize = () => editor.fitView(fit)
     const timer = window.setTimeout(resize, 80)
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setLarge(false)
+      if (e.key !== 'Escape' || !large) return
+      const modal = document.querySelector('dialog[open]:not(.editor-shell)')
+      if (modal || (!editing && document.querySelector('dialog[open]'))) return
+      e.preventDefault()
+      setLarge(false)
     }
     window.addEventListener('resize', resize)
     window.addEventListener('keydown', escape)
@@ -384,15 +431,28 @@ export function Flow({
       window.removeEventListener('resize', resize)
       window.removeEventListener('keydown', escape)
     }
-  }, [editor, large, steps.length])
-  const mixed = config.pipeline.sft && config.pipeline.captions.length > 0
-  const vertical = mixed
-    ? steps.filter((s) => !s.position.y || s.position.y < 0 === (branch === 'solve'))
-    : steps
+  }, [editor, large, steps.length, editing])
+  useEffect(() => {
+    if (!warning) return
+    const timer = window.setTimeout(() => warn(''), 3500)
+    return () => clearTimeout(timer)
+  }, [warning])
+  const link = (wire: Wire, previous?: Wire) => {
+    const next = connect(graph, wire, previous)
+    warn(
+      next
+        ? ''
+        : '이 방향으로 연결할 수 없습니다. 입력에서 생성 노드로 시작하고 순환 연결을 피하세요.',
+    )
+    if (next) tools?.change(next)
+  }
+  const error = tools ? workflowError(graph) : ''
+  const sequence = ['loading', ...path(graph, visible), 'exporting']
+  const vertical = error ? steps : sequence.map((key) => steps.find((s) => s.id === key)!)
   const step = steps.find((x) => x.id === id)?.data.step
   return (
-    <>
-      <section className={`panel flow ${large ? 'fullscreen' : ''}`}>
+    <GraphContext.Provider value={tools}>
+      <section className={`panel flow ${large ? 'fullscreen' : ''} ${tools ? 'wiring' : ''}`}>
         <div className="between flow-title">
           <div className="actions">
             <Code2 size={18} />
@@ -405,6 +465,7 @@ export function Flow({
             <span>최대 {config.pipeline.candidates}회 시도</span>
           </div>
           <div className="actions flow-actions">
+            {tools?.toolbar}
             {edit && (
               <button className="small" onClick={() => edit('')}>
                 <PencilLine size={15} />
@@ -414,6 +475,7 @@ export function Flow({
             <button
               className="bare"
               aria-label={large ? '전체 화면 닫기' : '전체 화면'}
+              title={large ? '전체 화면 닫기' : '전체 화면'}
               onClick={() => setLarge(!large)}
             >
               {large ? <X /> : <Maximize2 />}
@@ -421,36 +483,39 @@ export function Flow({
           </div>
         </div>
         <div className="compact-steps">
-          {mixed && (
+          {active.length > 1 && !error && (
             <div className="switch">
-              {['solve', 'caption'].map((k) => (
+              {active.map((k) => (
                 <button
                   key={k}
-                  className={k === branch ? 'selected' : ''}
+                  className={k === visible ? 'selected' : ''}
                   onClick={() => setBranch(k)}
                 >
-                  {k === 'solve' ? '풀이 경로' : '캡션 경로'}
+                  {branchName(k)}
                 </button>
               ))}
             </div>
           )}
           {vertical.map(({ data: { step: s, count } }, i) => (
             <Fragment key={s.id}>
-              {i > 0 && <ArrowDown size={20} />}
-              <button className={'node compact-step ' + s.group} onClick={() => pick(s.id)}>
-                <span>
-                  <s.icon size={18} />
-                </span>
-                <div className="node-top">
-                  <b>{s.title}</b>
-                  <small>
-                    {s.role} · {s.hint}
-                  </small>
-                </div>
-                {count > 0 && <em>{count}건 처리 중</em>}
-                {changed?.has(s.id) && <em>수정됨</em>}
-                <ChevronRight size={15} />
-              </button>
+              {i > 0 && !error && <ArrowDown size={20} />}
+              <div className="mobile-workflow-row">
+                <button className={'node compact-step ' + s.group} onClick={() => pick(s.id)}>
+                  <span>
+                    <s.icon size={18} />
+                  </span>
+                  <div className="node-top">
+                    <b>{s.title}</b>
+                    <small>
+                      {s.role} · {s.hint}
+                    </small>
+                  </div>
+                  {count > 0 && <em>{count}건 처리 중</em>}
+                  {changed?.has(s.id) && <em>수정됨</em>}
+                  <ChevronRight size={15} />
+                </button>
+                <NodeTools id={s.id} mobile />
+              </div>
             </Fragment>
           ))}
         </div>
@@ -458,39 +523,85 @@ export function Flow({
           <ReactFlow<Card>
             nodes={nodes}
             edges={edges}
-            onNodesChange={change}
+            onNodesChange={(changes) => {
+              change(changes)
+              if (!tools) return
+              const dragged = new Map<string, { x: number; y: number }>()
+              for (const c of changes)
+                if (c.type === 'position' && c.position && c.dragging === false)
+                  dragged.set(c.id, { x: Math.round(c.position.x), y: Math.round(c.position.y) })
+              if (dragged.size)
+                tools.change({
+                  ...graph,
+                  nodes: graph.nodes.map((n) => ({ ...n, ...dragged.get(n.id) })),
+                })
+            }}
             nodeTypes={nodeTypes}
-            nodesConnectable={false}
-            edgesFocusable={false}
+            edgeTypes={edgeTypes}
+            nodesConnectable={!!tools}
+            edgesReconnectable={!!tools}
+            edgesFocusable={!!tools}
+            onConnect={(wire) => link(wire)}
+            onReconnect={(edge, wire) => link(wire, edge)}
+            onEdgeClick={tools ? (_, edge) => tools.open(edge) : undefined}
             deleteKeyCode={null}
             nodesDraggable
             fitView
-            fitViewOptions={{ padding: 0.065, maxZoom: 1.2 }}
-            minZoom={0.32}
+            fitViewOptions={fit}
+            minZoom={0.1}
             maxZoom={2}
+            nodeExtent={[
+              [-100000, -100000],
+              [100000, 100000],
+            ]}
             onInit={init}
             onNodeClick={(_, n) => pick(n.id)}
             onKeyDown={(e) => {
-              const n = (e.target as HTMLElement).closest('.react-flow__node')
-              if (n && (e.key === 'Enter' || e.key === ' ')) pick(n.getAttribute('data-id') || '')
+              if (e.key !== 'Enter' && e.key !== ' ') return
+              const target = e.target as HTMLElement
+              const n = target.closest('.react-flow__node')
+              if (n) pick(n.getAttribute('data-id') || '')
+              const edge = edges.find(
+                (edge) => edge.id === target.closest('.react-flow__edge')?.getAttribute('data-id'),
+              )
+              if (edge) tools?.open(edge)
             }}
-            zoomOnScroll={false}
+            zoomOnScroll={!!tools}
             panOnScroll={false}
-            preventScrolling={false}
+            preventScrolling={!!tools}
           >
             <Background gap={19} size={1.2} color="var(--dots)" />
-            <Controls showInteractive={false} fitViewOptions={{ padding: 0.065, maxZoom: 1.2 }} />
+            <Controls showInteractive={false} fitViewOptions={fit} />
           </ReactFlow>
         </div>
         <div className="panel-foot">
-          <span>
-            <FileText size={15} />
-            {select
-              ? '노드를 선택해 수정하세요. 점이 표시된 노드는 변경된 설정을 사용합니다.'
-              : '노드를 선택하면 단계 설정과 프롬프트를 볼 수 있습니다.'}
-          </span>
+          {error || warning ? (
+            <span role="alert" className="red">
+              <AlertTriangle size={16} />
+              {error || warning}
+            </span>
+          ) : tools ? (
+            <>
+              <span className="wire-help">
+                <MousePointer2 size={16} />
+                노드 클릭으로 설정을 열고 화살표로 순서를 바꾸세요. 양쪽 포트를 드래그해 연결하거나
+                선을 클릭해 편집할 수 있습니다.
+              </span>
+              <span className="touch-help">
+                <MousePointer2 size={16} />
+                노드를 눌러 설정을 열고 화살표로 순서를 바꾸세요. 전체 화면에서는 선을 직접 연결할
+                수 있습니다.
+              </span>
+            </>
+          ) : (
+            <span>
+              <FileText size={15} />
+              노드를 선택하면 단계 설정과 프롬프트를 볼 수 있습니다.
+            </span>
+          )}
         </div>
       </section>
+      {tools?.dialog}
       {step && (
         <StepDetail
           key={step.id}
@@ -508,6 +619,6 @@ export function Flow({
           close={() => setId('')}
         />
       )}
-    </>
+    </GraphContext.Provider>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react'
-import { enc, kindName, type Detail, useData } from './api'
+import { enc, kindName, type Detail, useData, type Workflow } from './api'
+import { has, path } from './workflow'
 import type { Choice, Draft, TrialInput } from './editor-api'
 import { Empty, Notice, Pill, SearchBox, Select, Wait } from './ui'
 
@@ -49,6 +50,7 @@ export function TrialSample({
   url,
   node,
   draft,
+  original,
   submit,
   pending,
   demo,
@@ -58,6 +60,7 @@ export function TrialSample({
   url: string
   node: string
   draft: Draft
+  original: Workflow
   submit: (v: TrialInput) => void
   pending: boolean
   demo: boolean
@@ -66,11 +69,13 @@ export function TrialSample({
   const runs = dataset.runs.filter((r) => r.total > 0)
   const [run, source] = useState(runs.find((r) => r.name === dataset.run?.name)?.name || '')
   const [config] = useState(() => dataset.config!.pipeline)
-  const solving = ['solve', 'check-solve', 'judge_solution'].includes(node)
-  const captioning = ['caption', 'judge_caption', 'judge_conditions', 'check-caption'].includes(
-    node,
+  const graph = draft.settings.pipeline.workflow!
+  const solve = path(graph, 'solve')
+  const caption = path(graph, 'caption')
+  const all = !caption.length ? 'sft' : !solve.length ? 'caption' : ''
+  const [kind, filter] = useState(
+    solve.includes(node) ? 'sft' : caption.includes(node) ? 'caption' : all,
   )
-  const [kind, filter] = useState(solving ? 'sft' : captioning ? config.captions[0] : '')
   const [query, search] = useState('')
   const [q, setQ] = useState('')
   const [offset, page] = useState(0)
@@ -103,6 +108,7 @@ export function TrialSample({
     selectJob(0)
   }
   const existing = job?.stage === 'accepted'
+  const comparable = has(original, job?.kind === 'sft' ? 'solve' : 'caption')
   return (
     <>
       <div className="trial-filter">
@@ -129,12 +135,15 @@ export function TrialSample({
             reset()
           }}
         >
-          <option value="">모든 유형</option>
-          {[...(config.sft ? ['sft'] : []), ...config.captions].map((k) => (
-            <option key={k} value={k}>
-              {kindName(k)}
-            </option>
-          ))}
+          {all === '' && <option value="">모든 유형</option>}
+          {!!caption.length && <option value="caption">모든 캡션</option>}
+          {[...(solve.length ? ['sft'] : []), ...(caption.length ? config.captions : [])].map(
+            (k) => (
+              <option key={k} value={k}>
+                {kindName(k)}
+              </option>
+            ),
+          )}
         </Select>
         <SearchBox
           placeholder="샘플 ID 검색"
@@ -206,6 +215,8 @@ export function TrialSample({
               )}
               {existing ? (
                 <p className="muted">이 실행의 마지막 후보를 비교에 재사용합니다.</p>
+              ) : !comparable ? (
+                <p className="muted">기준 버전에 이 생성 경로가 없어 초안만 실행합니다.</p>
               ) : (
                 <label className="trial-option">
                   <input
@@ -232,7 +243,7 @@ export function TrialSample({
             : model.model +
               ' · 최대 ' +
               draft.settings.pipeline.candidates +
-              '회 시도 · 모델 호출 비용이 발생할 수 있습니다.'}
+              '회 시도 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
           <br />
           테스트는 실행 기록과 학습 파일에 저장되지 않습니다.
         </small>
@@ -246,7 +257,7 @@ export function TrialSample({
               job_id: job.id,
               sample_id: job.sample_id,
               profile: selected,
-              baseline: !existing && baseline,
+              baseline: comparable && !existing && baseline,
             })
           }
         >

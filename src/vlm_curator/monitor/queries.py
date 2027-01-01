@@ -7,11 +7,13 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
+from ..config import PipelineSettings
 from ..models import Job
 from ..optimizer.registry import named_path
 from ..pipeline.export import training_row
 from ..pipeline.lease import file_busy
 from ..pipeline.media import identify
+from ..workflow import resolve_workflow
 
 TERMINAL = ("accepted", "rejected", "failed")
 BUSY = ("starting", "running", "stopping")
@@ -35,11 +37,20 @@ def has_events(db):
     )
 
 
-def public_config(config):
+def public_config(config, *, detail=True):
     """Allowlist display fields. Omit endpoint addresses, credentials and local paths."""
+    pipeline = config["pipeline"]
+    # Use the run snapshot, including for checkpoints from before graph editing.
+    graph = resolve_workflow(PipelineSettings.model_validate(pipeline))
+    workflow = graph.model_dump(mode="json", exclude_none=True)
+    if not detail:
+        # Avoid polling every dataset's instructions on the dashboard.
+        for node in workflow["nodes"]:
+            node.pop("prompt", None)
     return {
         "pipeline": {
-            k: v for k, v in config["pipeline"].items() if k not in {"image_root", "prompt_dir"}
+            **{k: v for k, v in pipeline.items() if k not in {"image_root", "prompt_dir"}},
+            "workflow": workflow,
         },
         **{
             role: {
@@ -90,6 +101,7 @@ def _stats(path: Path, generation: tuple):
         "config": public_config(meta["config"]),
         "templates": meta["templates"],
         "hash": meta["prompt_sha256"],
+        "recipe_hash": meta.get("recipe_sha256"),
     }
 
 
@@ -171,7 +183,7 @@ def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
         ],
     }
     if detail and stats:
-        result.update({k: stats[k] for k in ("config", "templates", "hash")})
+        result.update({k: stats[k] for k in ("config", "templates", "hash", "recipe_hash")})
     return result
 
 
@@ -192,7 +204,9 @@ def _job_filter(history, kind, term, *, status="", live=False):
     elif status:
         clauses.append("stage=?" if tracking else "status=?")
         args.append(status)
-    if kind:
+    if kind == "caption":
+        clauses.append("kind <> 'sft'")
+    elif kind:
         clauses.append("kind=?")
         args.append(kind)
     if term:

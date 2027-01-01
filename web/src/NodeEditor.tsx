@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { FileText, RotateCcw, SlidersHorizontal, WholeWord } from 'lucide-react'
-import type { Model } from './api'
+import type { Model, WorkflowNode } from './api'
 import { modelRoles, type ModelRole, type PipelineSettings } from './editor-api'
 import { Effort, NumberField, patchPipeline, type NodeEditorProps } from './node/fields'
 import { ProfileEditor } from './node/ProfileEditor'
 import { TemplateEditor } from './node/TemplateEditor'
-import { Notice, Select } from './ui'
+import { CopyText, Notice, Select } from './ui'
 import './node-editor.css'
 
 export function NodeEditor(props: NodeEditorProps) {
-  const { stage } = props
-  const role = modelRoles.get(stage)
+  const { stage, draft, update } = props
+  const node = draft.settings.pipeline.workflow?.nodes.find((n) => n.id === stage)
+  const custom = node?.op === 'rewrite' || node?.op === 'review'
+  const role = custom ? (node.op === 'rewrite' ? 'teacher' : 'judge') : modelRoles.get(stage)
   const teacher = role === 'teacher'
   const [tab, setTab] = useState('prompt')
   const tabs = [
@@ -36,8 +38,39 @@ export function NodeEditor(props: NodeEditorProps) {
               </button>
             ))}
           </div>
-          {tab === 'prompt' && <TemplateEditor {...props} />}
-          {tab === 'model' && <ModelEditor {...props} role={role} />}
+          {tab === 'prompt' &&
+            (custom ? (
+              <div className="ne-template">
+                <Notice>
+                  <span>
+                    {teacher
+                      ? '직전 후보를 어떻게 고칠지 적으세요.'
+                      : '직전 후보에서 어떤 오류를 찾아 반려할지 적으세요.'}{' '}
+                    이미지와 후보, 질문 또는 캡션 유형, 출력 프로필이 자동으로 전달됩니다.
+                    정답·힌트·캡션 조건은 별도로 전달되지 않습니다. 변수 없이 지시문만 입력하세요.
+                  </span>
+                </Notice>
+                <div className="ne-paper">
+                  <div className="between">
+                    <b>노드 지시문</b>
+                    <CopyText text={node.prompt || ''} />
+                  </div>
+                  <textarea
+                    aria-label="프롬프트 편집"
+                    value={node.prompt || ''}
+                    required
+                    maxLength={16000}
+                    onChange={(e) => update(patchNode(draft, stage, { prompt: e.target.value }))}
+                  />
+                </div>
+                {!node.prompt?.trim() && <Notice error>지시문을 입력하세요.</Notice>}
+              </div>
+            ) : (
+              <TemplateEditor {...props} />
+            ))}
+          {tab === 'model' && (
+            <ModelEditor {...props} role={role} custom={custom ? node : undefined} />
+          )}
           {tab === 'profiles' && teacher && <ProfileEditor {...props} />}
         </>
       ) : (
@@ -47,15 +80,31 @@ export function NodeEditor(props: NodeEditorProps) {
   )
 }
 
-function ModelEditor({ stage, draft, update, role }: NodeEditorProps & { role: ModelRole }) {
+function patchNode(draft: NodeEditorProps['draft'], stage: string, patch: Partial<WorkflowNode>) {
+  const workflow = draft.settings.pipeline.workflow!
+  const nodes = workflow.nodes.map((n) => (n.id === stage ? { ...n, ...patch } : n))
+  return patchPipeline(draft, { workflow: { ...workflow, nodes } })
+}
+
+function ModelEditor({
+  stage,
+  draft,
+  update,
+  role,
+  custom,
+}: NodeEditorProps & { role: ModelRole; custom?: WorkflowNode }) {
   const [shared, setShared] = useState(false)
   const { settings } = draft
   const { pipeline } = settings
   const teacher = role === 'teacher'
   const roleName = teacher ? 'Teacher' : 'Judge'
-  const override = pipeline.node_models?.[stage]
+  const override = custom ? custom.model : pipeline.node_models?.[stage]
   const model = shared ? settings[role] : (override ?? settings[role])
   function setOverride(next?: Model) {
+    if (custom) {
+      update(patchNode(draft, stage, { model: next }))
+      return
+    }
     const node_models = { ...pipeline.node_models }
     if (next) node_models[stage] = next
     else delete node_models[stage]
