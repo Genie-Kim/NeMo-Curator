@@ -2,7 +2,7 @@
 
 import json
 from collections.abc import Iterator
-from hashlib import blake2b, sha256
+from hashlib import blake2b
 from itertools import islice
 from pathlib import Path
 from secrets import token_bytes
@@ -16,7 +16,6 @@ from ..optimizer.registry import Registry, named_path
 from ..pipeline import runner
 from ..pipeline.export import training_row
 from ..pipeline.inference import Generator, Reporter
-from ..pipeline.lease import file_busy
 from ..pipeline.manifest import jobs_for_sample
 from ..pipeline.media import identify
 from ..recipe import Prompts
@@ -85,24 +84,8 @@ def choices(
         page = islice(_train(ds, q, kind), offset, offset + limit + 1)
         items = [_choice(job_id, job, "pending") for job_id, job in page]
     else:
-        path = _path(ds, run)
-        with queries.snapshot(path) as db:
-            history = queries.has_events(db)
-            stage = "stage" if history and file_busy(path / ".lock") else "status"
-            column = "sample_id" if history else "json_extract(payload, '$.sample.sample_id')"
-            clauses, args = [], []
-            if q:
-                clauses.append(f"instr(lower({column}),lower(?))>0")
-                args.append(q)
-            if kind:
-                clauses.append("kind=?")
-                args.append(kind)
-            where = " WHERE " + " AND ".join(clauses) if clauses else ""
-            rows = db.execute(
-                f"SELECT id,payload,{stage} FROM jobs{where} ORDER BY id LIMIT ? OFFSET ?",
-                (*args, limit + 1, offset),
-            )
-            items = [_choice(i, Job.model_validate_json(payload), s) for i, payload, s in rows]
+        rows = queries.job_choices(_path(ds, run), kind, q, offset, limit + 1)
+        items = [_choice(job_id, job, stage) for job_id, job, stage in rows]
     return {"items": items[:limit], "more": len(items) > limit}
 
 
@@ -110,17 +93,7 @@ def test_image(ds: Dataset, run: str | None, job_id: int, index: int) -> tuple[b
     """Only serve verified local image bytes. Remote URLs never cross the UI boundary."""
     if run is not None:
         return queries.image_data(_path(ds, run), ds.data, job_id, index)
-    job = _select_train(ds, job_id)
-    if not 0 <= index < len(job.sample.images):
-        raise FileNotFoundError
-    ref = job.sample.images[index]
-    expected, mime = identify(ds.data, ref)
-    if not mime or expected != job.image_ids[index]:
-        raise FileNotFoundError
-    content = (ds.data / ref).read_bytes()
-    if sha256(content).hexdigest() != expected:
-        raise FileNotFoundError
-    return content, mime
+    return queries.verified_image(ds.data, _select_train(ds, job_id), index)
 
 
 def _attempt(record: dict) -> dict:
@@ -168,9 +141,7 @@ def _checkpoint(path: Path, job_id: int) -> tuple[Job, dict | None]:
         if not row["result"]:
             return job, None
         meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
-    run_json = named_path(path, "run.json")
-    info = json.loads(run_json.read_text(encoding="utf-8")) if run_json.is_file() else {}
-    version = info.get("prompt_version") or "base"
+    version = queries.run_metadata(path).get("prompt_version") or "base"
     op = "solve" if job.kind == "sft" else "caption"
     cfg = meta["config"]
     model = cfg["pipeline"].get("node_models", {}).get(op, cfg["teacher"])

@@ -1,5 +1,16 @@
-import type { Attempt, Model } from './api'
+import type { Attempt, Config } from './api'
+
+export type ModelRole = 'teacher' | 'judge'
+export const modelRoles = new Map<string, ModelRole>([
+  ['solve', 'teacher'],
+  ['caption', 'teacher'],
+  ['judge_solution', 'judge'],
+  ['judge_caption', 'judge'],
+  ['judge_conditions', 'judge'],
+])
+
 export type Length = 'short' | 'medium' | 'long' | { min_chars: number; max_chars: number }
+
 export type Profile = {
   name: string
   language: 'ko' | 'en'
@@ -10,26 +21,27 @@ export type Profile = {
   required_terms?: string[]
   term_map?: Record<string, string>
 }
+
+export type PipelineSettings = Pick<
+  Config['pipeline'],
+  'node_models' | 'workers' | 'candidates' | 'tolerance'
+> & {
+  profiles: Profile[]
+  profile_mode: 'all' | 'sample'
+}
+
 export type Draft = {
   version: string
   revision: string
   templates: Record<string, string>
-  settings: {
-    teacher: Model
-    judge: Model
-    pipeline: {
-      node_models?: Record<string, Model>
-      workers: number
-      candidates: number
-      tolerance: number
-      profiles: Profile[]
-      profile_mode: 'all' | 'sample'
-    }
-  }
+  settings: Pick<Config, ModelRole> & { pipeline: PipelineSettings }
 }
+
+export type Variables = { required: string[]; optional: string[] }
+
 export type Recipe = Draft & {
   active: string
-  fields: Record<string, { required: string[]; optional: string[] }>
+  fields: Record<string, Variables>
   versions: {
     name: string
     parent?: string
@@ -38,9 +50,11 @@ export type Recipe = Draft & {
     source: 'base' | 'manual' | 'optimizer'
   }[]
 }
+
 export function draftOf({ version, revision, templates, settings }: Recipe): Draft {
   return { version, revision, templates, settings }
 }
+
 export type Choice = {
   id: number
   sample_id: string
@@ -50,6 +64,7 @@ export type Choice = {
   stage: string
   images: number
 }
+
 export type TrialInput = {
   run: string | null
   job_id: number
@@ -58,21 +73,25 @@ export type TrialInput = {
   baseline: boolean
   reuse?: string
 }
+
+type TrialAttempt = Pick<Attempt, 'attempt' | 'rejection' | 'generation_mode'> & {
+  chars?: number
+  review?: Pick<NonNullable<Attempt['review']>, 'visual' | 'logic' | 'coverage' | 'standalone'>
+  condition_review?: {
+    checks: Omit<NonNullable<Attempt['condition_review']>['checks'][number], 'quote'>[]
+  }
+}
+
 export type Evaluation = {
   status: string
-  attempts: (Pick<Attempt, 'attempt' | 'rejection' | 'generation_mode'> & {
-    chars?: number
-    review?: Pick<NonNullable<Attempt['review']>, 'visual' | 'logic' | 'coverage' | 'standalone'>
-    condition_review?: {
-      checks: Omit<NonNullable<Attempt['condition_review']>['checks'][number], 'quote'>[]
-    }
-  })[]
+  attempts: TrialAttempt[]
   text: string
   version: string
   model: string
   profile: string | null
   error?: string
 }
+
 export type Comparison = Pick<Choice, 'sample_id' | 'question' | 'kind'> & {
   job_id: number
   images: boolean[]
@@ -80,6 +99,7 @@ export type Comparison = Pick<Choice, 'sample_id' | 'question' | 'kind'> & {
   after: Evaluation
   source: 'checkpoint' | 'generated' | null
 }
+
 export type Trial = TrialInput & {
   version: string
   id: string

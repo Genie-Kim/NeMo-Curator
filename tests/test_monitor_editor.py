@@ -239,6 +239,15 @@ def test_invalid_drafts_fail_before_dispatch_or_write(client, ds, model):
     assert not model.calls
 
 
+def test_editor_body_limit_and_trial_tokens_are_route_specific(client, model):
+    for route in ("/trials", "/versions", "/activate"):
+        oversized = client.post(API + route, headers=HEADERS, content=b"x" * (512 * 1024 + 1))
+        checked(oversized, 413)
+    for token in ("recipe", "choices"):
+        checked(client.get(API + "/trials/" + token), 404)
+    assert not model.calls
+
+
 def test_running_production_job_keeps_published_recipe_across_rollback(client, ds, model):
     change = draft(client)
     pipeline = change["settings"]["pipeline"]

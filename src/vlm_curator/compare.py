@@ -9,16 +9,24 @@ from tempfile import NamedTemporaryFile
 from .pipeline.store import encode
 
 
-def _review_profiles(run: dict) -> list[dict]:
+def _review_settings(run: dict) -> dict:
+    config = run["config"]
+    pipeline = config["pipeline"]
+    overrides = pipeline.get("node_models", {})
     # Generation budgets never change the instructions received by the judge.
-    return [
+    profiles = [
         {
             key: value
             for key, value in profile.items()
             if key not in {"reasoning_effort", "caption_effort"}
         }
-        for profile in run["config"]["pipeline"].get("profiles", [])
+        for profile in pipeline.get("profiles", [])
     ]
+    return {
+        "judge": config["judge"],
+        "node_models": {k: v for k, v in overrides.items() if k.startswith("judge_")},
+        "profiles": profiles,
+    }
 
 
 @contextmanager
@@ -40,11 +48,9 @@ def compare(baseline: Path, variant: Path, changes: Path | None = None) -> dict:
     keys = a["templates"].keys() | b["templates"].keys()
     modes = {run["config"]["pipeline"].get("conditioning", "blind") for run in (a, b)}
     altered = sorted(k for k in keys if a["templates"].get(k) != b["templates"].get(k))
-    judge_changed = (
-        any(k.startswith("judge_") or k == "profile" for k in altered)
-        or a["config"]["judge"] != b["config"]["judge"]
-        or _review_profiles(a) != _review_profiles(b)
-    )
+    judge_changed = any(
+        k.startswith("judge_") or k == "profile" for k in altered
+    ) or _review_settings(a) != _review_settings(b)
     groups = defaultdict(Counter)
     with ExitStack() as stack:
         left, right = [

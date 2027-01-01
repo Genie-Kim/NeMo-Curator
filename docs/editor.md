@@ -49,7 +49,7 @@ Codex는 모델 이름과 추론 강도를, OpenAI 호환 서버는 모델 이�
 
 서버 프로세스당 데이터셋별로 테스트 하나를 진행할 수 있다. 창을 닫아도 테스트는 계속된다. **테스트 중지**를 누르면 진행 중인 요청이 끝난 뒤 다음 단계를 중단한다. 최근 테스트 한 건은 같은 서버 메모리에만 남으며 다음 테스트나 서버 재시작 시 사라진다. 다시 연 편집기에서는 **샘플 테스트 → 최근 테스트 보기**로 접근한다. 테스트는 `runs/`, 체크포인트, 학습 JSONL, 운영 집계에 추가되지 않는다.
 
-테스트에는 현재 데이터셋의 로컬 이미지가 필요하다. 원격 URL을 지원하는 백엔드는 원격 이미지를 모델에 전달할 수 있지만 브라우저에는 원본 URL을 노출하지 않는다. Codex는 로컬 이미지만 지원한다. 파일이나 이미지가 바뀌었거나 서버를 재시작했다면 샘플을 다시 선택한다.
+Codex는 로컬 이미지만 지원한다. 원격 URL을 지원하는 백엔드는 URL을 모델에 전달하지만 브라우저에는 해당 URL과 미리보기가 표시되지 않는다. 파일이나 이미지가 바뀌었거나 서버를 재시작했다면 샘플을 다시 선택한다.
 
 ## 3. 버전 저장과 롤백
 
@@ -102,4 +102,9 @@ uv run vlm-curator dataset activate datasets/diagram-sft base
 
 ## 개발 위치
 
-[노드 편집](../web/src/NodeEditor.tsx) · [샘플 선택](../web/src/TrialSample.tsx) · [비교 화면](../web/src/Trial.tsx) · [버전 관리](../web/src/Versions.tsx) · [테스트 제어](../src/vlm_curator/monitor/editor.py) · [단일 작업 실행](../src/vlm_curator/monitor/trials.py) · [버전 검증](../src/vlm_curator/monitor/recipes.py) · [저장소](../src/vlm_curator/optimizer/registry.py) · [브라우저 테스트](../web/tests/editor.spec.ts)
+| 담당 기능 | 구현 |
+|---|---|
+| 편집 화면 | [노드와 모델 설정](../web/src/NodeEditor.tsx) · [프롬프트](../web/src/node/TemplateEditor.tsx) · [출력 프로필](../web/src/node/ProfileEditor.tsx) |
+| 샘플 테스트 | [선택](../web/src/TrialSample.tsx) · [비교](../web/src/Trial.tsx) · [중지와 재실행](../src/vlm_curator/monitor/editor.py) · [생성과 검수](../src/vlm_curator/monitor/trials.py) |
+| 버전 관리 | [버전 화면](../web/src/Versions.tsx) · [설정 검증](../src/vlm_curator/monitor/recipes.py) · [저장과 활성화](../src/vlm_curator/optimizer/registry.py) |
+| 동작 검증 | [브라우저 테스트](../web/tests/editor.spec.ts) · [API 테스트](../tests/test_monitor_editor.py) |

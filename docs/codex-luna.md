@@ -48,4 +48,4 @@ uv run vlm-curator run --config configs/codex-luna.toml \
 
 v3에는 v2와 같은 풀이 프롬프트가 들어 있어 위 명령으로 두 작업을 함께 실행할 수 있다. 이전 실험과 같은 조건으로 캡션만 실행하려면 [캡션 전용 설정](../configs/codex-luna-captions.toml)을 지정한다. 같은 입력이어도 생성 결과와 검수 판정은 달라질 수 있다.
 
-세 번의 실행 원본은 작업 폴더의 `runs/codex-luna`, `runs/codex-luna-v2`, `runs/codex-luna-captions-v3`에 있다. 각 폴더의 `audit.jsonl`에는 탈락한 후보와 사유도 남아 있다. 첫 두 실행은 [비교 명령](prompts.md)으로 대조할 수 있다.
+저장소에는 [실험 통계](../examples/luna/metrics.json)와 채택한 예제가 포함된다. 직접 실행하면 지정한 출력 폴더의 `audit.jsonl`에서 탈락한 후보와 사유를 확인할 수 있다. 같은 입력과 작업을 사용한 두 실행은 [비교 명령](prompts.md)으로 대조한다.

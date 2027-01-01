@@ -12,6 +12,8 @@ from ..datasets import Dataset
 from . import recipes, trials
 from .controller import ConflictError, backend_issue
 
+MAX_PREVIEW_ID = 2**53 - 1  # The browser must represent the selected job ID exactly.
+
 
 class Mutation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -30,7 +32,7 @@ class Activate(Mutation):
 
 class Preview(Mutation):
     draft: recipes.Draft
-    job_id: int = Field(gt=0, le=2**53 - 1)
+    job_id: int = Field(gt=0, le=MAX_PREVIEW_ID)
     sample_id: str = Field(min_length=1)
     profile: str | None = None
     run: str | None = None
@@ -54,6 +56,21 @@ class _PreviewJob:
             self.info["state"] = "stopping"
             self.stop.set()
 
+    def reuse_baseline(self, previous: "_PreviewJob | None", token: str) -> dict:
+        """Reuse a generated baseline only for the same input and source revision."""
+        if (
+            previous is None
+            or self.info["baseline"]
+            or previous.info["id"] != token
+            or previous.revision != self.revision
+            or previous.info.get("result", {}).get("source") != "generated"
+            or any(
+                previous.info[k] != self.info[k] for k in ("run", "job_id", "sample_id", "version")
+            )
+        ):
+            raise ConflictError("비교할 기준 결과가 바뀌었습니다. 샘플을 다시 선택하세요.")
+        return previous.info["result"]["before"]
+
 
 class Editor:
     """Keep only the latest preview per dataset. Never persist draft results to runs/."""
@@ -70,7 +87,11 @@ class Editor:
         if action == "activate":
             activate = Activate.model_validate_json(body)
             return recipes.activate(ds, activate.name, activate.expected_active)
-        preview = Preview.model_validate_json(body)
+        if action == "trials":
+            return self._start(ds, Preview.model_validate_json(body))
+        raise ValueError("Unknown editor action")
+
+    def _start(self, ds: Dataset, preview: Preview) -> dict:
         config, prompts = recipes.validated(ds, preview.draft)
         if issue := backend_issue(config.pipeline.backend):
             raise ConflictError(issue)
@@ -82,21 +103,7 @@ class Editor:
             previous = self._jobs.get(ds.root)
             if self._closed or (previous and previous.running):
                 raise ConflictError("이 데이터셋에서 이미 테스트가 진행 중입니다.")
-            baseline = None
-            if preview.reuse:
-                if (
-                    not previous
-                    or previous.info["id"] != preview.reuse
-                    or previous.revision != job.revision
-                    or previous.info.get("result", {}).get("source") != "generated"
-                    or any(
-                        previous.info[k] != args[k]
-                        for k in ("run", "job_id", "sample_id", "version")
-                    )
-                    or preview.baseline
-                ):
-                    raise ConflictError("비교할 기준 결과가 바뀌었습니다. 샘플을 다시 선택하세요.")
-                baseline = previous.info["result"]["before"]
+            baseline = job.reuse_baseline(previous, preview.reuse) if preview.reuse else None
             job.thread = Thread(
                 target=self._compare,
                 args=(job, ds, config, prompts, args, baseline),

@@ -93,12 +93,14 @@ def _stats(path: Path, generation: tuple):
     }
 
 
-def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
-    info = {}
+def run_metadata(path: Path) -> dict:
     run_json = named_path(path, "run.json")
+    return json.loads(run_json.read_text(encoding="utf-8")) if run_json.is_file() else {}
+
+
+def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
+    info = run_metadata(path)
     db = named_path(path, "state.sqlite3")
-    if run_json.is_file():
-        info = json.loads(run_json.read_text(encoding="utf-8"))
     stats = {}
     live = file_busy(path / ".lock")
     if db.is_file():
@@ -173,34 +175,55 @@ def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
     return result
 
 
-def _columns(db, live):
-    if has_events(db):
+def _columns(history, live):
+    if history:
         # After an unclean exit, in-flight work goes back to the queue on resume.
         stage = "stage" if live else "status AS stage"
         return stage + ",attempt,updated_at"
     return "status AS stage,coalesce(json_array_length(result,'$.attempts'),0) AS attempt,NULL AS updated_at"
 
 
+def _job_filter(history, kind, term, *, status="", live=False):
+    """Apply the same sample search rules to result lists and editor choices."""
+    tracking = history and live
+    clauses, args = [], []
+    if status == "active":
+        clauses.append("status='pending' AND stage<>'pending'" if tracking else "0")
+    elif status:
+        clauses.append("stage=?" if tracking else "status=?")
+        args.append(status)
+    if kind:
+        clauses.append("kind=?")
+        args.append(kind)
+    if term:
+        column = "sample_id" if history else "json_extract(payload,'$.sample.sample_id')"
+        clauses.append(f"instr(lower({column}),lower(?))>0")
+        args.append(term)
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), args
+
+
+def job_choices(
+    path: Path, kind: str, term: str, offset: int, limit: int
+) -> list[tuple[int, Job, str]]:
+    """Read one page without counting all jobs or loading previous generations."""
+    with snapshot(path) as db:
+        history = has_events(db)
+        stage = "stage" if history and file_busy(path / ".lock") else "status"
+        where, args = _job_filter(history, kind, term)
+        rows = db.execute(
+            f"SELECT id,payload,{stage} FROM jobs{where} ORDER BY id LIMIT ? OFFSET ?",
+            (*args, limit, offset),
+        )
+        return [(i, Job.model_validate_json(payload), s) for i, payload, s in rows]
+
+
 def jobs(path, status, kind, term, offset, limit):
     live = file_busy(path / ".lock")
     with snapshot(path) as db:
-        tracking = live and has_events(db)
-        clauses, args = [], []
-        if status == "active":
-            clauses.append("status='pending' AND stage<>'pending'" if tracking else "0")
-        elif status:
-            clauses.append("stage=?" if tracking else "status=?")
-            args.append(status)
-        if kind:
-            clauses.append("kind=?")
-            args.append(kind)
-        if term:
-            column = "sample_id" if has_events(db) else "json_extract(payload,'$.sample.sample_id')"
-            clauses.append(f"instr(lower({column}),lower(?))>0")
-            args.append(term)
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        history = has_events(db)
+        where, args = _job_filter(history, kind, term, status=status, live=live)
         count = db.execute("SELECT count(*) FROM jobs" + where, args).fetchone()[0]
-        select = f"""SELECT id,kind,{_columns(db, live)},
+        select = f"""SELECT id,kind,{_columns(history, live)},
             json_extract(payload,'$.sample.sample_id') AS sample_id,
             json_extract(payload,'$.profile.name') AS profile,
             json_extract(payload,'$.sample.question') AS question,
@@ -239,7 +262,8 @@ def job_detail(path, job_id):
     live = file_busy(path / ".lock")
     with snapshot(path) as db:
         row = db.execute(
-            f"SELECT key,payload,result,status,{_columns(db, live)} FROM jobs WHERE id=?", (job_id,)
+            f"SELECT payload,result,status,{_columns(has_events(db), live)} FROM jobs WHERE id=?",
+            (job_id,),
         ).fetchone()
         if not row:
             raise FileNotFoundError
@@ -277,6 +301,11 @@ def image_data(path, data, job_id, index):
         if not row:
             raise FileNotFoundError
         job = Job.model_validate_json(row[0])
+    return verified_image(data, job, index)
+
+
+def verified_image(data: Path, job: Job, index: int) -> tuple[bytes, str]:
+    """Serve only local bytes matching the selected image, even after a file change."""
     if not 0 <= index < len(job.sample.images):
         raise FileNotFoundError
     ref = job.sample.images[index]

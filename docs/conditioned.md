@@ -1,6 +1,6 @@
 # 정답·힌트로 풀이 만들기와 필수 요소를 반영한 캡션
 
-[위키 홈](README.md) · [예제 입력](../examples/conditioned/samples.jsonl) · [Luna 설정](../configs/conditioned-luna.toml) · [프롬프트 5개](../src/vlm_curator/prompts/reference/) · [실험 기록](../examples/conditioned/metrics.json)
+[위키 홈](README.md) · [예제 입력](../examples/conditioned/samples.jsonl) · [Luna 설정](../configs/conditioned-luna.toml) · [기본·재시도 프롬프트](../src/vlm_curator/prompts/reference/) · [실험 기록](../examples/conditioned/metrics.json)
 
 정답은 있지만 풀이가 없는 문제나, 캡션에 꼭 들어가야 할 위치·상황이 있는 이미지에 `conditioning = "reference"`를 사용한다. 생성 모델은 추가 자료를 보고, 학생에게는 원본에서 확인할 수 있는 설명을 학습시킨다. 생성에 어떤 자료를 썼는지는 `run.json`과 `audit.jsonl`에 남긴다.
 

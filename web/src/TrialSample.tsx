@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react'
 import { enc, kindName, type Detail, useData } from './api'
-import { type Choice, type Draft, type TrialInput } from './editor-api'
+import type { Choice, Draft, TrialInput } from './editor-api'
 import { Empty, Notice, Pill, SearchBox, Select, Wait } from './ui'
 
-export function Thumbnail({ src, index }: { src: string; index: number }) {
+function Thumbnail({ src, index }: { src: string; index: number }) {
   const [broken, fail] = useState(false)
   return broken ? (
     <small>이미지 {index + 1} 미리보기 불가</small>
@@ -15,8 +15,32 @@ export function Thumbnail({ src, index }: { src: string; index: number }) {
   )
 }
 
-export function imagePath(url: string, run: string | null, id: number, index: number) {
-  return url + '/choices/' + id + '/images/' + index + (run ? '?run=' + enc(run) : '')
+export function TrialImages({
+  url,
+  run,
+  id,
+  images,
+}: {
+  url: string
+  run: string | null
+  id: number
+  images: number | boolean[]
+}) {
+  const localImages = typeof images === 'number' ? Array<boolean>(images).fill(true) : images
+  const path = url + '/choices/' + id + '/images/'
+  const query = run ? '?run=' + enc(run) : ''
+  return (
+    <div className="images">
+      {localImages.map((local, i) => {
+        const src = path + i + query
+        return local ? (
+          <Thumbnail key={src} src={src} index={i} />
+        ) : (
+          <small key={i}>원격 이미지 {i + 1}</small>
+        )
+      })}
+    </div>
+  )
 }
 
 const limit = 8
@@ -69,11 +93,14 @@ export function TrialSample({
     const timer = setTimeout(() => setQ(query), 240)
     return () => clearTimeout(timer)
   }, [query])
-  function reset(start = 0) {
-    page(start)
-    pick(0)
+  function selectJob(jobId: number) {
+    pick(jobId)
     compare(false)
     setProfile('')
+  }
+  function reset(start = 0) {
+    page(start)
+    selectJob(0)
   }
   const existing = job?.stage === 'accepted'
   return (
@@ -125,15 +152,7 @@ export function TrialSample({
           <div>
             <div className="trial-choices">
               {data.items.map((j, i) => (
-                <button
-                  key={j.id}
-                  onClick={() => {
-                    pick(j.id)
-                    compare(false)
-                    setProfile('')
-                  }}
-                  aria-pressed={j === job}
-                >
+                <button key={j.id} onClick={() => selectJob(j.id)} aria-pressed={j === job}>
                   <span>
                     <b>
                       {offset + i + 1}. {j.sample_id}
@@ -171,12 +190,7 @@ export function TrialSample({
           </div>
           {job && (
             <div className="trial-preview">
-              <div className="images">
-                {Array.from({ length: job.images }, (_, i) => {
-                  const src = imagePath(url, run, job.id, i)
-                  return <Thumbnail src={src} index={i} key={src} />
-                })}
-              </div>
+              <TrialImages url={url} run={run} id={job.id} images={job.images} />
               {job.question && <p>{job.question}</p>}
               {!!profiles.length && (
                 <label>

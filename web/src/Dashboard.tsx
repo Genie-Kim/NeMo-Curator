@@ -5,7 +5,6 @@ import {
   CircleCheck,
   Activity,
   Filter,
-  Play,
   History,
   ChevronLeft,
   Clock3,

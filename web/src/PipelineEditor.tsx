@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { History, Save, FlaskConical, PencilLine } from 'lucide-react'
 import { datasetUrl, type Detail, label, useData } from './api'
-import { draftOf, type Draft, type Recipe } from './editor-api'
+import { draftOf, modelRoles, type Draft, type Recipe } from './editor-api'
 import { Dialog, Wait } from './ui'
 import { NodeEditor } from './NodeEditor'
 import { Flow } from './Flow'
@@ -36,18 +36,22 @@ function changes(base: Recipe, draft: Draft) {
   if (before.pipeline.tolerance !== now.pipeline.tolerance) changed.add('check-solve')
   const profile =
     different(before.pipeline.profiles, now.pipeline.profiles) || changed.has('profile')
-  for (const stage of ['solve', 'caption', 'judge_solution', 'judge_caption', 'judge_conditions']) {
-    const role = stage.startsWith('judge_') ? 'judge' : 'teacher'
+  const defaults = {
+    teacher: different(before.teacher, now.teacher),
+    judge: different(before.judge, now.judge),
+  }
+  for (const [stage, role] of modelRoles) {
     const prior = before.pipeline.node_models?.[stage]
     const next = now.pipeline.node_models?.[stage]
     if (
       (profile && stage !== 'judge_conditions') ||
       different(prior, next) ||
-      (!next && different(before[role], now[role]))
+      (!next && defaults[role])
     )
       changed.add(stage)
   }
-  return changed
+  // A changed default still needs saving when all nodes use overrides.
+  return { changed, dirty: changed.size > 0 || defaults.teacher || defaults.judge }
 }
 
 const stageName = (stage: string) =>
@@ -98,21 +102,21 @@ function Editing({
   const [panel, open] = useState<'save' | 'versions' | 'trial' | ''>('')
   const [message, tell] = useState('')
   const trial = useTrial(url)
-  const changed = changes(base, draft)
-  const dirty =
-    changed.size > 0 ||
-    JSON.stringify(draft.settings.teacher) !== JSON.stringify(base.settings.teacher) ||
-    JSON.stringify(draft.settings.judge) !== JSON.stringify(base.settings.judge)
+  const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
   const active = dataset.active || base.active
-  const [pipeline] = useState(() => dataset.config!.pipeline)
-  const config = {
-    ...draft.settings,
-    pipeline: {
-      ...pipeline,
-      ...draft.settings.pipeline,
-      node_models: draft.settings.pipeline.node_models,
-    },
-  }
+  // Freeze the graph's task selection across monitor refreshes. Only use the
+  // draft's overrides when switching from one saved version to another.
+  const [tasks] = useState(() => {
+    const { backend, conditioning, blind_retry, sft, captions } = dataset.config!.pipeline
+    return { backend, conditioning, blind_retry, sft, captions }
+  })
+  const config = useMemo(
+    () => ({
+      ...draft.settings,
+      pipeline: { ...tasks, ...draft.settings.pipeline },
+    }),
+    [tasks, draft.settings],
+  )
   const confirmDiscard = () => !dirty || window.confirm('저장하지 않은 변경 사항을 버리시겠어요?')
   useEffect(() => {
     if (!dirty) return

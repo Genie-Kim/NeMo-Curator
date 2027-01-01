@@ -1,22 +1,9 @@
 import { test, expect, type Page, type Locator } from '@playwright/test'
+import { capture, requireDemo } from './demo'
 
 const btn = (root: Locator | Page, name: string) => root.getByRole('button', { name, exact: true })
-const snap = async (page: Page, name: string) => {
-  if (!process.env.MONITOR_SCREENSHOTS) return
-  await page.evaluate(() => document.fonts.ready)
-  await page.waitForTimeout(330)
-  await page.screenshot({
-    path: process.env.MONITOR_SCREENSHOTS + '/' + name + '.png',
-    animations: 'disabled',
-  })
-}
-test.beforeEach(async ({ page, request }) => {
-  const overview = await (await request.get('/api/overview')).json()
-  expect(overview.demo, 'Use the isolated demo only').toBe(true)
-  page.on('pageerror', (e) => {
-    throw e
-  })
-})
+test.beforeEach(requireDemo)
+
 test('edit one node, compare a checkpoint, save, activate, roll back and reuse an inactive version', async ({
   page,
   request,
@@ -49,7 +36,7 @@ test('edit one node, compare a checkpoint, save, activate, roll back and reuse a
     await btn(node, '편집 완료').click()
     await expect(step('풀이 생성').locator('..')).toContainText('preview-solve')
     await expect(step('캡션 생성').locator('..')).toContainText(before.settings.teacher.model)
-    await snap(page, 'editor')
+    await capture(page, 'editor')
     await step('풀이 생성').click()
     await btn(node, '샘플 테스트').click()
     await trial.getByPlaceholder('샘플 ID 검색').fill('x-clocks')
@@ -106,12 +93,12 @@ test('mobile caption draft, preview input, baseline and stop', async ({ page }) 
   const node = page.locator('.edit-node')
   const trial = page.locator('.trial-dialog')
   await modal.locator('.node-top:visible').filter({ hasText: '캡션 생성' }).click()
-  await snap(page, 'mobile-edit')
+  await capture(page, 'mobile-edit')
   await btn(node, '샘플 테스트').click()
   await trial.getByLabel('비교할 실행').selectOption('')
   await expect(trial.locator('.trial-preview img').first()).toBeVisible()
   await trial.getByRole('checkbox').check()
-  await snap(page, 'mobile-select')
+  await capture(page, 'mobile-select')
   await btn(trial, '1건 테스트 실행').click()
   await btn(trial, '테스트 중지').click()
   await expect(trial).toContainText('중지했습니다', { timeout: 10000 })
@@ -120,7 +107,7 @@ test('mobile caption draft, preview input, baseline and stop', async ({ page }) 
   await trial.getByRole('checkbox').check()
   await btn(trial, '1건 테스트 실행').click()
   await expect(trial.locator('.comparison')).toContainText('기준 버전 생성', { timeout: 23000 })
-  await snap(page, 'mobile-comparison')
+  await capture(page, 'mobile-comparison')
   for (const root of [modal, node, trial])
     expect(
       await root

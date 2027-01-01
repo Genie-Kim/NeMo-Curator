@@ -41,10 +41,23 @@ def test_example_end_to_end_via_http_cli(monkeypatch, tmp_path, capsys):
 
 
 def test_wiki_links():
-    for page in [ROOT / "README.md", *(ROOT / "docs").glob("*.md")]:
+    pages = [
+        ROOT / "README.md",
+        ROOT / "datasets/README.md",
+        *(ROOT / "docs").rglob("*.md"),
+        *(ROOT / "examples").rglob("*.md"),
+    ]
+    for page in pages:
         for link in re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8")):
-            if not link.startswith(("http:", "https:", "#")):
-                assert (page.parent / link.split("#")[0]).exists(), (page, link)
+            if link.startswith(("http:", "https:")):
+                continue
+            path, _, fragment = link.partition("#")
+            target = page.parent / path if path else page
+            assert target.exists(), (page, link)
+            if fragment and target.suffix == ".md":
+                headings = re.findall(r"^#{1,6} (.+)$", target.read_text(encoding="utf-8"), re.M)
+                anchors = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
+                assert fragment in anchors, (page, link)
 
 
 def test_natural_luna_release_has_verified_provenance():

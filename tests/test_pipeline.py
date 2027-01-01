@@ -7,7 +7,7 @@ import pytest
 from vlm_curator.backend import BackendError
 from vlm_curator.cli import main
 from vlm_curator.compare import compare
-from vlm_curator.config import Config
+from vlm_curator.config import Config, OpenAIModel
 from vlm_curator.pipeline.runner import run, validate
 
 ROOT = Path(__file__).parents[1]
@@ -174,6 +174,22 @@ def test_resume_only_failed_preserves_other_results(cfg, tmp_path):
     cfg.teacher.model = "another-model"
     with pytest.raises(ValueError, match="changed"):
         run(cfg, path, out, resume=True, backend=backend)
+
+
+@pytest.mark.parametrize(
+    ("node", "judge_changed"),
+    [("solve", False), ("caption", False), ("judge_solution", True), ("judge_caption", True)],
+)
+def test_compare_distinguishes_teacher_and_judge_overrides(cfg, tmp_path, node, judge_changed):
+    cfg.pipeline.captions = ["comparative"]
+    source = manifest(tmp_path, PAIR)
+    a, b = tmp_path / "base", tmp_path / "variant"
+    run(cfg, source, a, backend=Stub())
+    cfg.pipeline.node_models[node] = OpenAIModel(model="alternate", temperature=0, max_tokens=500)
+    run(cfg, source, b, backend=Stub())
+    report = compare(a, b)
+    assert report["config_changed"] and not report["changed_prompts"]
+    assert report["judge_changed"] is judge_changed
 
 
 def test_prompt_edits_require_new_run_and_are_comparable(cfg, tmp_path):

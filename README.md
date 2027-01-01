@@ -1,41 +1,30 @@
 # VLM Curator
 
-이미지 1~2장으로 시각적 근거가 있는 SFT 답변과 사전학습용 캡션을 생성한다. 사용자에게 보여 줄 수 있는 풀이와 캡션만 검수를 거쳐 학습 파일에 넣는다.
+이미지 1~2장에서 멀티모달 LLM 학습용 텍스트를 생성한다. 이미지와 질문에서 근거를 찾은 풀이와 최종 답은 **SFT**로, 개별 이미지 설명과 두 이미지 비교 캡션은 **사전학습용 JSONL**로 내보낸다. 학습 파일에는 규칙 검사와 모델 검수를 통과한 결과만 포함한다.
 
-**[데이터셋별 작업 공간](docs/datasets.md)** 에 입력, 모델·언어 설정, 프롬프트 버전과 생성 결과를 분리한다. **[프롬프트 자동 최적화](docs/optimizer.md)** 는 개발용 데이터로 생성 지시문을 개선하고 별도 검증을 통과한 버전을 저장한다. [Luna 실험 결과](examples/optimizer/luna.json)에서 실제 후보와 점수를 볼 수 있다.
+[프로젝트 위키](docs/README.md) · [데이터셋 준비](docs/datasets.md) · [대시보드 배포](docs/monitor.md) · [노드 편집과 롤백](docs/editor.md) · [개발 가이드](docs/development.md)
 
-| 생성 모드 | 사용 방법 |
-|---|---|
-| [`reference` 조건부 생성](docs/conditioned.md) | 정답과 선택 힌트로 풀이를 만들거나, 필수 사실과 경계 상자를 반영해 캡션을 만든다. 검수기는 원본과 후보를 대조하고 캡션의 필수 요소를 따로 확인한다. |
-| `blind` 기본값 | 이미지와 질문으로 풀이를 생성하고 정답은 프로그램에서 대조한다. 캡션은 이미지만 사용한다. |
+## 대시보드 둘러보기
 
-**[언어·분량·추론 강도 설정](docs/profiles.md)**에서 한 입력으로 한국어와 영어의 짧은 버전과 긴 버전을 만들거나, 전체 데이터셋에 프로필을 섞어 배정할 수 있다. [GPU 표](examples/profiles/accelerator.png)와 [Luna 설정](configs/profiles-luna.toml)으로 영어 기술 용어를 유지하며 생성한 [풀이 4건](examples/profiles/sft.jsonl)과 [캡션 4건](examples/profiles/pretrain.jsonl)을 비교해 볼 수 있다.
-
-[Luna 기하 풀이](examples/conditioned/sft.jsonl) · [필수 요소를 반영한 캡션](examples/conditioned/pretrain.jsonl) · [힌트 없는 두 이미지 풀이](examples/luna/conditioned-sft.jsonl) · [실행 설정](configs/conditioned-luna.toml)
-
-[자연 발생 누출 실험](docs/natural.md)에서 Luna가 직접 쓴 첫 후보 40건과 재생성본 6건, 검수 통계, 바로 읽을 수 있는 [풀이](examples/natural/training/sft.jsonl)와 [캡션](examples/natural/training/pretrain.jsonl)을 확인할 수 있다.
-
-**[프로젝트 위키](docs/README.md)** · [입력 예시](examples/samples.jsonl) · [설정](configs/local.toml) · [프롬프트 실험](docs/prompts.md) · [NVIDIA 연동](docs/nvidia.md)
-
-## 생성 대시보드
-
-[모니터링 위키](docs/monitor.md)에서 데이터셋별 생성 제어, 단계별 프롬프트, 이미지와 학습 결과 비교, 검수 타임라인을 볼 수 있다. 데모와 운영용 서버는 서로 다른 폴더를 사용한다.
-
-**[파이프라인 편집과 샘플 테스트](docs/editor.md)** 에서 노드별 프롬프트와 모델 설정을 수정하고 같은 이미지의 기존 결과와 초안을 비교한다. 저장한 버전은 데이터셋별로 활성화하거나 롤백할 수 있다. [실제 Luna 비교 화면](docs/monitor/luna-comparison.png)도 확인할 수 있다.
+Docker Compose로 공개 예제를 재생한다. 모델이나 API 키 없이 생성 시작·중지·재개, 검수 결과, 타임라인과 버전 관리를 확인할 수 있다.
 
 ```sh
-# 공개 Luna 응답을 재생하는 데모
 docker compose --profile demo up --build -d demo
-
-# 실제 datasets/를 연결하는 운영 화면
-VLM_UID="$(id -u)" VLM_GID="$(id -g)" docker compose up --build -d monitor
 ```
 
-[데모 열기](http://127.0.0.1:8788) · [운영 화면 열기](http://127.0.0.1:8787) · [Codex CLI로 호스트에서 실행하기](docs/monitor.md#3-기존-codex-로그인-또는-로컬-python-사용)
+[데모 열기](http://127.0.0.1:8788) → **멀티모달-QA → 파이프라인 편집 → 풀이 생성 → 샘플 테스트**에서 `x-clocks`를 선택한다. 데모는 저장된 응답을 돌려준다. 프롬프트를 바꿨을 때의 실제 출력은 [Luna 비교 화면](docs/monitor/luna-comparison.png)에서 확인할 수 있다.
+
+[![생성 및 검수 노드가 표시된 파이프라인 편집기](docs/monitor/editor.png)](docs/editor.md)
+
+| 사용 환경 | 실행 방법 |
+|---|---|
+| Linux 서버와 OpenAI 호환 모델 | [Docker에 실제 데이터셋 연결](docs/monitor.md#2-linux-서버에서-실제-데이터셋-연결) · `127.0.0.1:8787` |
+| 기존 Codex CLI 로그인 | [호스트에서 모니터 실행](docs/monitor.md#3-기존-codex-로그인-또는-로컬-python-사용) · `127.0.0.1:8789` |
+| NVIDIA 연동 | [Data Designer 또는 Linux용 NeMo Curator 설정](docs/nvidia.md) |
 
 ## 모델 없이 확인하기
 
-macOS 또는 Linux에서 Python 3.11~3.13과 uv를 사용한다. 프로젝트 기본 버전은 3.12다. 모든 명령은 프로젝트 루트에서 실행한다.
+macOS 또는 Linux에서 Python 3.11~3.13과 uv를 사용한다. 아래 명령은 저장소 루트에서 실행한다.
 
 ```sh
 uv sync --frozen
@@ -43,34 +32,30 @@ uv run vlm-curator validate --input examples/samples.jsonl
 uv run python examples/offline.py --output runs/first-demo
 ```
 
-오프라인 예제는 [원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 입력하고 고정된 HTTP 응답을 사용한다. `runs/first-demo`에서 SFT 2건과 캡션 5건을 확인할 수 있다. 재실행할 때는 새 출력 폴더를 선택한다.
+[원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 고정 응답으로 처리한다. `runs/first-demo/`에서 `sft.jsonl` 2건과 `pretrain.jsonl` 5건을 확인한다. 다시 실행할 때는 새 출력 폴더를 선택한다.
 
-## 여러 데이터셋 관리하기
-
-[도형 풀이, 사진 캡션, 문서 혼합 예제](datasets/README.md)를 로컬에 준비한다. 아래 명령은 모델을 호출하지 않는다.
+## 내 데이터로 시작하기
 
 ```sh
-uv run python datasets/create_examples.py
-uv run vlm-curator dataset list
-uv run vlm-curator dataset check datasets/diagram-sft
-uv run vlm-curator optimize datasets/diagram-sft --target solve --plan
+uv run vlm-curator dataset init datasets/my-project --kind mixed
 ```
 
-새 데이터셋은 `uv run vlm-curator dataset init datasets/my-project --kind mixed`로 만든다. `--kind`는 `sft`, `caption`, `mixed` 중에서 선택한다. [실행 가이드](docs/datasets.md)에서 사용자 데이터 배치와 실행 방법을 확인한다.
-
-## 실제 모델로 실행하기
-
-로그인된 Codex로 소규모 테스트를 하려면 [GPT-6 Luna 실험 기록과 실행 방법](docs/codex-luna.md)을 참고한다. [예제 입력](examples/luna/samples.jsonl), [실제 SFT 결과](examples/luna/sft.jsonl), [실제 캡션 결과](examples/luna/pretrain.jsonl)를 바로 확인할 수 있다.
-
-[기본 설정](configs/local.toml)을 복사해 `teacher`와 `judge`의 `base_url`, `model`을 배포된 모델에 맞춘다. 기본 프로필은 로컬 OpenAI 호환 서버의 예시 주소를 사용한다. 인증이 필요하면 `api_key_env`에 환경 변수 **이름**을 지정한다. 모델이 이미지와 질문을 처리할 수 있는지, 두 서버 모두 여러 이미지를 지원하는지 확인한다.
+1. `--kind`는 `sft`, `caption`, `mixed` 중 하나를 고른다. [예제 데이터셋 세 종류](datasets/README.md)를 복사해 살펴볼 수도 있다.
+2. `datasets/my-project/pipeline.toml`에서 생성 모델 `teacher`와 검수 모델 `judge`를 지정한다. 인증이 필요하면 `api_key_env`에 환경 변수 **이름**을 적는다.
+3. 이미지는 `data/images/`에, [입력 JSONL](docs/data.md)은 `data/train.jsonl`에 넣는다. 새 데이터셋의 기본 모드는 `reference`다. 정답과 힌트, 캡션 필수 요소를 제공하는 방법은 [조건부 생성](docs/conditioned.md)을 참고한다. 모드 설정을 생략한 단독 CLI 설정은 `blind`를 사용한다.
+4. 아래 검사로 입력과 작업 수를 확인한다. 마지막 명령은 실제 모델을 호출한다. 먼저 한 샘플을 확인하고 전체 생성 시 `--limit`을 빼고 새 실행 이름을 지정한다.
 
 ```sh
-cp configs/local.toml configs/private.toml
-# configs/private.toml을 편집한 뒤 실행
-uv run vlm-curator run --config configs/private.toml \
-  --input examples/samples.jsonl --output runs/pilot --workers 2
+uv run vlm-curator dataset check datasets/my-project
+uv run vlm-curator dataset run datasets/my-project --name pilot --limit 1
 ```
 
-실제 데이터셋은 `--input`에 JSONL 경로를 지정하고 `--limit` 없이 실행한다. 기본 동시 작업 수는 **10**이다. 중단한 실행에는 같은 명령에 `--resume`을 추가한다. [실행과 복구](docs/operations.md)에 예제가 있다.
+기본 동시 작업 수는 10개다. 실행별 출력은 `datasets/my-project/runs/`에 쌓인다. [중지와 재개](docs/operations.md), [출력 길이와 언어](docs/profiles.md), [프롬프트 자동 최적화](docs/optimizer.md)는 위키에서 확인한다.
 
-NVIDIA를 쓰려면 `backend`를 `designer` 또는 `curator`로 바꾸고 [선택 패키지](docs/nvidia.md)를 설치한다. Curator는 Linux 전용이다. 이 저장소는 학습 데이터를 준비하며 가중치 다운로드나 모델 학습을 수행하지 않는다.
+## 실제 생성 예시
+
+| 입력 | 결과 |
+|---|---|
+| 정답과 힌트가 있는 기하 문제, 위치 조건이 있는 도형 | [풀이](examples/conditioned/sft.jsonl) · [캡션](examples/conditioned/pretrain.jsonl) |
+| 한국어·영어와 기술 용어가 섞인 GPU 표 | [분량별 풀이](examples/profiles/sft.jsonl) · [분량별 캡션](examples/profiles/pretrain.jsonl) |
+| 도형, 문서, 사진을 포함한 40개 작업 | [출처 누출 측정](docs/natural.md) · [최종 SFT](examples/natural/training/sft.jsonl) · [최종 캡션](examples/natural/training/pretrain.jsonl) |

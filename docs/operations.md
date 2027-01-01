@@ -1,14 +1,17 @@
 # 실행과 복구
 
-[위키 홈](README.md) · [입출력 규격](data.md) · [프롬프트 실험](prompts.md) · [NVIDIA 연동](nvidia.md)
+[위키 홈](README.md) · [데이터셋별 실행](datasets.md) · [모니터링](monitor.md) · [입출력 규격](data.md)
+
+이 문서는 설정 파일과 입력 경로를 직접 지정하는 `validate`와 `run` 기준이다. 데이터셋의 활성 버전과 분할 검사를 적용하려면 [`dataset check`와 `dataset run`](datasets.md)을 사용한다. 대시보드는 각 데이터셋의 `runs/`에서 실행 기록을 읽는다.
 
 ## 실행 전 확인
 
-프로젝트 루트에서 `uv sync --frozen`을 실행한다. [기본 설정](../configs/local.toml)을 `configs/private.toml`로 복사하고 서버 설정을 변경한다. 기본 예시는 첫 서버가 `http://127.0.0.1:8000/v1`, 둘째 서버가 `http://127.0.0.1:8001/v1`인 로컬 환경을 가정한다. 각 주소와 모델명은 자유롭게 지정할 수 있다.
+프로젝트 루트에서 `uv sync --frozen`을 실행한다. [기본 설정](../configs/local.toml)을 `configs/private.toml`로 복사하고 생성 서버(`http://127.0.0.1:8000/v1`)와 검수 서버(`http://127.0.0.1:8001/v1`)의 주소와 모델명을 실제 환경에 맞춘다.
 
 | 설정 | 의미 |
 |---|---|
 | `pipeline.backend` | `openai`는 OpenAI 호환 HTTP 요청, `designer`와 `curator`는 [NVIDIA SDK](nvidia.md), `codex`는 [로그인된 Codex CLI](codex-luna.md) |
+| `pipeline.node_models` | [노드별 모델 설정](editor.md#모델과-출력-설정). 지정하지 않은 단계는 `teacher` 또는 `judge` 설정 사용 |
 | `pipeline.conditioning` | 기본 `blind`. 정답·힌트와 캡션 필수 요소를 사용하려면 [`reference`](conditioned.md) |
 | `pipeline.workers` | 동시 작업 상한. 기본 10, CLI의 `--workers`가 우선 |
 | `pipeline.candidates` | 문제당 최대 풀이 후보 수. 기본 3. `reference` 또는 출력 프로필 사용 시 캡션에도 적용. 처음 통과한 후보에서 중단 |
@@ -20,7 +23,22 @@
 | `pipeline.captions` | `short`, `dense`, `comparative` 중 필요한 종류 선택. `[]`이면 SFT만 생성 |
 | `pipeline.prompt_dir`, `pipeline.image_root` | TOML 파일을 기준으로 해석. 미지정 시 내장 프롬프트와 입력 JSONL의 부모 폴더 사용 |
 
-`[teacher]`와 `[judge]`는 각각 독립된 모델 설정을 사용한다. `base_url`에 `/chat/completions`는 붙이지 않는다. 기본 설정에서 `temperature`는 생성 0.6, 검수 0이다. `max_tokens`는 응답 토큰 한도, `timeout`은 초 단위 제한이다. `retries = 2`이면 직접 HTTP 모드에서 최초 시도 외에 최대 두 번 재시도한다. 모델 API 키는 환경 변수에 두고, TOML에는 `api_key_env = "TEACHER_API_KEY"`처럼 이름만 쓴다.
+### 모델과 노드 설정
+
+`[teacher]`는 생성, `[judge]`는 검수의 기본값이다. 한 단계만 변경하려면 TOML에 아래와 같은 표를 추가한다. `solve`, `caption`, `judge_solution`, `judge_caption`, `judge_conditions` 중 필요한 단계만 지정한다.
+
+```toml
+[pipeline.node_models.caption]
+model = "caption-vlm"
+temperature = 0.3
+max_tokens = 2048
+```
+
+위는 OpenAI 호환 모델 예시다. Codex의 개별 설정 표에는 `model`과 `effort` 두 필드만 쓴다. 생성에는 [프로필에 지정한 추론 강도](profiles.md)가 우선한다. 모든 노드는 해당 역할의 연결 주소와 인증 설정을 사용한다.
+
+### OpenAI 호환 HTTP
+
+`base_url`에 `/chat/completions`는 붙이지 않는다. 기본 설정 파일에서 `temperature`는 생성 0.6, 검수 0이다. `max_tokens`는 응답 토큰 한도, `timeout`은 초 단위 제한이다. `retries = 2`이면 최초 시도 외에 최대 두 번 재시도한다. 모델 API 키는 환경 변수에 두고, TOML에는 `api_key_env = "TEACHER_API_KEY"`처럼 이름만 쓴다.
 
 직접 HTTP 모드의 `response_format`은 서버에 맞춘다.
 
@@ -46,11 +64,18 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
   --workers 10 --output runs/train-01
 ```
 
-`--limit`은 입력 행 수를 제한한다. 이미지 두 장에 SFT와 캡션을 모두 적용하면 한 행에서 풀이 1개, 개별 캡션 4개, 비교 캡션 1개가 나올 수 있다. 같은 이미지의 개별 캡션은 중복 제거한다.
+`--limit`은 비어 있지 않은 입력 행 수를 제한한다. 이미지 두 장에 SFT와 모든 캡션 유형을 적용하면 한 행에서 풀이 1개, 개별 캡션 4개, 비교 캡션 1개가 나올 수 있다. 같은 이미지의 개별 캡션은 유형, 조건과 프로필까지 같을 때 중복 제거한다.
 
-작업 하나는 SFT 한 문제 또는 캡션 한 건이다. 작업자는 각 후보를 생성하고 검수할 때 한 번에 하나의 모델 요청을 보낸다. **10은 생성과 검수를 합친 동시 작업 수**다. 모델을 10개 복제하거나 요청을 무조건 10건씩 묶어서 보내는 설정은 아니다. 전체 입력을 디스크에 미리 확인하고 작업자가 비면 대기 중인 작업을 하나씩 채운다. 결과는 처리 완료 순서와 무관하게 원래 작업 순서대로 기록한다.
+작업 하나는 SFT 한 문제 또는 캡션 한 건이다. `--workers 10`은 **한 실행에서 생성·검수를 합쳐 최대 10개 작업**을 처리한다. 작업별로 한 번에 모델 요청 하나를 보내며, 워커가 비면 다음 작업을 배정한다. 결과는 완료 시각과 무관하게 입력 순서대로 기록한다.
 
-통신 재시도를 제외하면 풀이 한 문제는 최대 `2 × candidates`번 호출한다. `blind` 캡션은 최대 2회, `reference` 캡션은 조건별 근거 확인을 포함해 최대 `3 × candidates`회다. 요청 수와 토큰 수를 별도로 고려해 동시성을 조절한다.
+통신 재시도를 제외한 작업별 모델 호출 상한은 다음과 같다. 채택되거나 규칙 검사에서 탈락하면 실제 호출 수가 줄어들 수 있다.
+
+| 작업 | 최대 호출 수 |
+|---|---:|
+| 풀이 | `2 × candidates` |
+| `blind` 캡션, 프로필 없음 | 2 |
+| `blind` 캡션, 프로필 적용 | `2 × candidates` |
+| `reference` 캡션, 조건 검수 포함 | `3 × candidates` |
 
 ## 중단과 재개
 
@@ -72,7 +97,7 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
 | HTTP 400 또는 invalid structured response | 서버가 두 장과 출력 형식을 지원하는지 확인한다. `json_object` 또는 `prompt` 모드와 토큰 한도를 작은 표본으로 시험한다. |
 | 429, 타임아웃 | 직접 모드에서 지연 후 재시도한다. 반복되면 `--workers`를 낮추고 `--resume`을 사용한다. |
 | 정답이 맞는데 탈락 | `audit.jsonl`에서 `missing_evidence`, `answer_mismatch`, `judge_rejected`를 구별한다. 단위, 별칭과 검수 사유를 확인한다. |
-| 실행이 성공했는데 결과가 비어 있음 | `summary.json`의 `rejected` 및 작업 종류를 확인한다. 품질 탈락은 통신 오류가 아니다. |
+| 실행이 성공했는데 결과가 비어 있음 | `summary.json`의 `counts.rejected`, `by_kind`, `rejection_reasons`를 확인한다. 품질 탈락은 `rejected`, 통신 오류는 `failed`로 집계한다. |
 | 서버를 바꿔서 비교하고 싶음 | 새 출력 폴더로 실행하고 [compare](prompts.md)로 비교한다. |
 
 `run` 종료 코드는 정상 0, 완료됐으나 실패 작업이 남으면 1, 입력·설정 오류나 연속 실패로 중단하면 2, 사용자 중단은 130이다.

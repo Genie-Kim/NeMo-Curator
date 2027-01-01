@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
 import { ArrowLeft, FlaskConical, LoaderCircle, Save, Square } from 'lucide-react'
 import { api, type Detail, kindName, label } from './api'
-import { type Draft, type Evaluation, type Trial, type TrialInput } from './editor-api'
+import type { Draft, Evaluation, Trial, TrialInput } from './editor-api'
 import { CopyText, Dialog, Notice, Pill, Wait } from './ui'
-import { TrialSample, imagePath, Thumbnail } from './TrialSample'
+import { TrialSample, TrialImages } from './TrialSample'
 
 const running = (t?: Trial | null) => t?.state === 'running' || t?.state === 'stopping'
 
@@ -30,7 +30,7 @@ export function useTrial(url: string) {
       }
     }
     if (current === undefined) read('')
-    else if (busy) timer = window.setTimeout(() => read('/' + current!.id), 900)
+    else if (busy && current) timer = window.setTimeout(() => read('/' + current.id), 900)
     return () => {
       clearTimeout(timer)
       abort.abort()
@@ -139,6 +139,95 @@ function Candidate({
   )
 }
 
+function rerunInput(t: Trial, draft: Draft): TrialInput {
+  return {
+    run: t.run,
+    job_id: t.job_id,
+    sample_id: t.sample_id,
+    profile: draft.settings.pipeline.profiles.some((p) => p.name === t.profile) ? t.profile : null,
+    baseline: false,
+    reuse: t.result?.source === 'generated' && t.version === draft.version ? t.id : undefined,
+  }
+}
+
+function TrialProgress({
+  trial: t,
+  pending,
+  stop,
+}: {
+  trial: Trial
+  pending: boolean
+  stop: () => void
+}) {
+  return (
+    <div className="trial-running">
+      <LoaderCircle size={30} className="spin" />
+      <h3>
+        {t.sample_id} · {t.stage.startsWith('baseline:') ? '기준 버전' : '초안'} ·{' '}
+        {label(t.stage.replace('baseline:', ''))}
+      </h3>
+      <p>
+        {t.state === 'stopping'
+          ? '요청 중인 모델 응답을 기다리고 있습니다.'
+          : (t.attempt ? t.attempt + '회차 · ' : '') + '창을 닫아도 테스트가 계속됩니다.'}
+      </p>
+      <button className="stop" disabled={pending || t.state === 'stopping'} onClick={stop}>
+        <Square size={14} />
+        테스트 중지
+      </button>
+    </div>
+  )
+}
+
+function Comparison({
+  trial: t,
+  url,
+  demo,
+  stale,
+  stamp,
+}: {
+  trial: Trial
+  url: string
+  demo: boolean
+  stale: boolean
+  stamp: string
+}) {
+  const r = t.result
+  if (!r) return null
+  return (
+    <>
+      {stale && (
+        <Notice>
+          {stamp ? '테스트 후 초안이 변경되었습니다.' : '서버에 남아 있는 최근 테스트입니다.'} 현재
+          초안을 확인하려면 다시 테스트하세요.
+        </Notice>
+      )}
+      <div className="compare-sample">
+        <TrialImages url={url} run={t.run} id={r.job_id} images={r.images} />
+        <div>
+          <h3>
+            {r.sample_id} · {kindName(r.kind)}
+          </h3>
+          <small>
+            {t.run || 'train.jsonl'} · {r.images.length}장 · 편집 기준 {t.version}
+          </small>
+          {r.question && <p>{r.question}</p>}
+        </div>
+      </div>
+      <div className="comparison">
+        <Candidate
+          title={r.source === 'generated' ? '기준 버전 생성' : '기존 결과'}
+          entry={r.before}
+        />
+        <Candidate title="수정 결과" entry={r.after} after />
+      </div>
+      {r.before?.text && r.after.text === r.before.text && (
+        <small>두 결과의 문장이 같습니다.{demo && ' 데모 서버는 저장된 응답을 재생합니다.'}</small>
+      )}
+    </>
+  )
+}
+
 export function TrialDialog({
   url,
   dataset,
@@ -162,150 +251,59 @@ export function TrialDialog({
   const [choose, setChoose] = useState(!stamp && !busy)
   const r = t?.result
   const stale = stamp !== JSON.stringify(draft)
-  const picker = !busy && (!t || choose)
+  const picker = !t || (!busy && choose)
   const submit = async (v: TrialInput) => {
-    if (await start(draft, v)) {
-      setChoose(false)
-    }
+    if (await start(draft, v)) setChoose(false)
   }
+
+  const title = picker ? '샘플 테스트' : busy ? '테스트 진행 중' : '테스트 결과 비교'
   return (
-    <Dialog
-      className="trial-dialog"
-      title={picker ? '샘플 테스트' : busy ? '테스트 진행 중' : '테스트 결과 비교'}
-      close={close}
-    >
+    <Dialog className="trial-dialog" title={title} close={close}>
       {t === undefined ? (
         <Wait />
       ) : picker ? (
         <>
           {r && (
-            <button
-              className="link"
-              onClick={() => {
-                setChoose(false)
-              }}
-            >
+            <button className="link" onClick={() => setChoose(false)}>
               <ArrowLeft size={15} />
               최근 테스트 보기 · {r.sample_id}
             </button>
           )}
           <TrialSample {...{ dataset, url, node, draft, submit, pending, demo, error }} />
         </>
+      ) : busy ? (
+        <>
+          {error && <Notice error>{error}</Notice>}
+          <TrialProgress trial={t} pending={pending} stop={stop} />
+        </>
       ) : (
-        t && (
-          <>
-            {error && <Notice error>{error}</Notice>}
-            {busy ? (
-              <div className="trial-running">
-                <LoaderCircle size={30} className="spin" />
-                <h3>
-                  {t.sample_id} · {t.stage.startsWith('baseline:') ? '기준 버전' : '초안'} ·{' '}
-                  {label(t.stage.replace('baseline:', ''))}
-                </h3>
-                <p>
-                  {t.state === 'stopping'
-                    ? '요청 중인 모델 응답을 기다리고 있습니다.'
-                    : (t.attempt ? t.attempt + '회차 · ' : '') + '창을 닫아도 테스트가 계속됩니다.'}
-                </p>
-                <button
-                  className="stop"
-                  disabled={pending || t.state === 'stopping'}
-                  onClick={stop}
-                >
-                  <Square size={14} />
-                  테스트 중지
+        <>
+          {error && <Notice error>{error}</Notice>}
+          {t.error && <Notice error>{t.error}</Notice>}
+          {t.state === 'stopped' && <Notice>테스트를 중지했습니다.</Notice>}
+          <Comparison trial={t} url={url} demo={demo} stale={stale} stamp={stamp} />
+          <div className="between trial-end">
+            <button onClick={() => setChoose(true)}>
+              <ArrowLeft size={15} />
+              샘플 선택
+            </button>
+            <div className="actions">
+              <button onClick={close}>편집으로 돌아가기</button>
+              <button
+                disabled={pending || !!dataset.backend_issue}
+                onClick={() => submit(rerunInput(t, draft))}
+              >
+                <FlaskConical size={15} />
+                초안 다시 테스트
+              </button>
+              {r && !stale && (
+                <button className="primary" onClick={save}>
+                  <Save size={15} />새 버전 저장
                 </button>
-              </div>
-            ) : (
-              <>
-                {t.error && <Notice error>{t.error}</Notice>}
-                {t.state === 'stopped' && <Notice>테스트를 중지했습니다.</Notice>}
-                {r && (
-                  <>
-                    {stale && (
-                      <Notice>
-                        {stamp
-                          ? '테스트 후 초안이 변경되었습니다.'
-                          : '서버에 남아 있는 최근 테스트입니다.'}{' '}
-                        현재 초안을 확인하려면 다시 테스트하세요.
-                      </Notice>
-                    )}
-                    <div className="compare-sample">
-                      <div className="images">
-                        {r.images.map((local, i) => {
-                          const src = imagePath(url, t.run, r.job_id, i)
-                          return local ? (
-                            <Thumbnail key={src} src={src} index={i} />
-                          ) : (
-                            <small key={i}>원격 이미지 {i + 1}</small>
-                          )
-                        })}
-                      </div>
-                      <div>
-                        <h3>
-                          {r.sample_id} · {kindName(r.kind)}
-                        </h3>
-                        <small>
-                          {t.run || 'train.jsonl'} · {r.images.length}장 · 편집 기준 {t.version}
-                        </small>
-                        {r.question && <p>{r.question}</p>}
-                      </div>
-                    </div>
-                    <div className="comparison">
-                      <Candidate
-                        title={r.source === 'generated' ? '기준 버전 생성' : '기존 결과'}
-                        entry={r.before}
-                      />
-                      <Candidate title="수정 결과" entry={r.after} after />
-                    </div>
-                    {r.before?.text && r.after.text === r.before.text && (
-                      <small>
-                        두 결과의 문장이 같습니다.{demo && ' 데모 서버는 저장된 응답을 재생합니다.'}
-                      </small>
-                    )}
-                  </>
-                )}
-                <div className="between trial-end">
-                  <button onClick={() => setChoose(true)}>
-                    <ArrowLeft size={15} />
-                    샘플 선택
-                  </button>
-                  <div className="actions">
-                    <button onClick={close}>편집으로 돌아가기</button>
-                    <button
-                      disabled={pending || !!dataset.backend_issue}
-                      onClick={() =>
-                        submit({
-                          run: t.run,
-                          job_id: t.job_id,
-                          sample_id: t.sample_id,
-                          profile: draft.settings.pipeline.profiles.some(
-                            (p) => p.name === t.profile,
-                          )
-                            ? t.profile
-                            : null,
-                          baseline: false,
-                          reuse:
-                            r?.source === 'generated' && t.version === draft.version
-                              ? t.id
-                              : undefined,
-                        })
-                      }
-                    >
-                      <FlaskConical size={15} />
-                      초안 다시 테스트
-                    </button>
-                    {r && !stale && (
-                      <button className="primary" onClick={save}>
-                        <Save size={15} />새 버전 저장
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </>
-            )}
-          </>
-        )
+              )}
+            </div>
+          </div>
+        </>
       )}
     </Dialog>
   )

@@ -120,7 +120,7 @@ uv run --extra monitor vlm-curator monitor --root datasets --port 8789
 
 ## 5. 개발 및 검증
 
-[Starlette API](../src/vlm_curator/monitor/app.py) · [실행 제어](../src/vlm_curator/monitor/controller.py) · [조회](../src/vlm_curator/monitor/queries.py) · [단계 기록](../src/vlm_curator/pipeline/telemetry.py) · [React 화면](../web/src/) · [브라우저 테스트](../web/tests/monitor.spec.ts)
+[Starlette API](../src/vlm_curator/monitor/app.py) · [실행 제어](../src/vlm_curator/monitor/controller.py) · [조회](../src/vlm_curator/monitor/queries.py) · [단계 기록](../src/vlm_curator/pipeline/telemetry.py) · [React 화면](../web/src/) · [브라우저 테스트](../web/tests/)
 
 ```sh
 uv run --extra monitor pytest -q

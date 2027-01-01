@@ -1,25 +1,12 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { capture, requireDemo } from './demo'
 
-async function capture(page: Page, name: string) {
-  if (process.env.MONITOR_SCREENSHOTS) {
-    await page.evaluate(() => document.fonts.ready)
-    await page.waitForTimeout(380)
-    await page.screenshot({
-      path: process.env.MONITOR_SCREENSHOTS + '/' + name + '.png',
-      animations: 'disabled',
-    })
-  }
-}
-
-test.beforeEach(async ({ request, page }) => {
-  const overview = await (await request.get('/api/overview')).json()
-  expect(overview.demo, 'Only run these tests against the isolated replay server').toBe(true)
-  page.on('pageerror', (error) => {
-    throw error
-  })
+test.beforeEach(requireDemo)
+test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await expect(page.locator('main h1')).toHaveText('대시보드')
 })
+
 test('overview, graph, prompt and two-image training record', async ({ page }) => {
   await capture(page, 'dashboard')
   await page.getByPlaceholder('데이터셋 검색').fill('멀티')

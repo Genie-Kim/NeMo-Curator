@@ -12,7 +12,7 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -20,11 +20,13 @@ from ..optimizer.registry import named_path
 from . import queries, recipes, trials
 from .catalog import Catalog
 from .controller import MAX_WORKERS, ConflictError, Controller
-from .editor import Editor
+from .editor import MAX_PREVIEW_ID, Editor
 
 STATIC = Path(__file__).with_name("static")
 DATASET = "/api/datasets/{dataset}"
 RUN = DATASET + "/runs/{run}"
+MAX_CONTROL_BYTES = 8 * 1024
+MAX_EDITOR_BYTES = 512 * 1024
 
 
 class Stop(BaseModel):
@@ -63,6 +65,16 @@ def number(request, name, default, minimum=0, maximum=2**63 - 1):
     if not minimum <= value <= maximum:
         raise ValueError
     return value
+
+
+async def bounded_body(request: Request, limit: int) -> bytearray | None:
+    """Check the actual stream size before copying a chunk into the request buffer."""
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            return None
+        body.extend(chunk)
+    return body
 
 
 def create_app(root: Path, *, token: str = "", read_only: bool = False):
@@ -116,7 +128,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
             )
         if "index" in params:
             data, mime = queries.image_data(path, ds.data, params["job"], params["index"])
-            return PlainTextResponse(data, media_type=mime)
+            return Response(data, media_type=mime)
         if "job" in params:
             return JSONResponse(queries.job_detail(path, params["job"]))
         limit = number(request, "limit", 25, 1, 100)
@@ -143,36 +155,43 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
             )
         )
 
-    def read_editor(request):
+    def read_recipe(request):
+        ds = catalog.dataset(request.path_params["dataset"])
+        return JSONResponse(recipes.describe(ds, request.query_params.get("version")))
+
+    def choices(request):
+        ds = catalog.dataset(request.path_params["dataset"])
+        q = request.query_params
+        return JSONResponse(
+            trials.choices(
+                ds,
+                q.get("run"),
+                q.get("q", "").strip(),
+                q.get("kind", ""),
+                number(request, "offset", 0),
+                number(request, "limit", 25, 1, 100),
+            )
+        )
+
+    def preview_image(request):
+        params = request.path_params
+        if params["job"] > MAX_PREVIEW_ID:
+            raise FileNotFoundError
+        ds = catalog.dataset(params["dataset"])
+        data, mime = trials.test_image(
+            ds, request.query_params.get("run"), params["job"], params["index"]
+        )
+        return Response(data, media_type=mime)
+
+    def trial_status(request):
         params = request.path_params
         ds = catalog.dataset(params["dataset"])
-        q = request.query_params
-        if "job" in params:
-            if params["job"] > 2**53 - 1:
-                raise FileNotFoundError
-            data, mime = trials.test_image(ds, q.get("run"), params["job"], params["index"])
-            return PlainTextResponse(data, media_type=mime)
-        if request.url.path.endswith("/recipe"):
-            return JSONResponse(recipes.describe(ds, q.get("version")))
-        if request.url.path.endswith("/choices"):
-            return JSONResponse(
-                trials.choices(
-                    ds,
-                    q.get("run"),
-                    q.get("q", "").strip(),
-                    q.get("kind", ""),
-                    number(request, "offset", 0),
-                    number(request, "limit", 25, 1, 100),
-                )
-            )
         return JSONResponse(editor.status(ds, params.get("token"), stop=request.method == "POST"))
 
     async def edit(request):
-        body = bytearray()
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > 512 * 1024:
-                return failure("프롬프트와 설정은 512 KiB 이내로 작성하세요.", 413)
-            body.extend(chunk)
+        body = await bounded_body(request, MAX_EDITOR_BYTES)
+        if body is None:
+            return failure("프롬프트와 설정은 512 KiB 이내로 작성하세요.", 413)
         action = request.url.path.rsplit("/", 1)[-1]
         ds = await run_in_threadpool(catalog.dataset, request.path_params["dataset"])
         result = await run_in_threadpool(editor.mutate, ds, action, body)
@@ -180,11 +199,9 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
 
     async def control(request):
         start = request.url.path.endswith("/start")
-        body = bytearray()
-        async for chunk in request.stream():
-            body.extend(chunk)
-            if len(body) > 8192:
-                return failure("요청이 너무 큽니다.", 413)
+        body = await bounded_body(request, MAX_CONTROL_BYTES)
+        if body is None:
+            return failure("요청이 너무 큽니다.", 413)
         options = (Start if start else Stop).model_validate_json(body)
         action = controller.start if start else controller.stop
         result = await run_in_threadpool(
@@ -203,17 +220,12 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         Route(DATASET, detail),
         Route(DATASET + "/start", control, methods=["POST"]),
         Route(DATASET + "/stop", control, methods=["POST"]),
-        *(
-            Route(DATASET + suffix, read_editor)
-            for suffix in (
-                "/recipe",
-                "/choices",
-                "/choices/{job:int}/images/{index:int}",
-                "/trials",
-                "/trials/{token}",
-            )
-        ),
-        Route(DATASET + "/trials/{token}/stop", read_editor, methods=["POST"]),
+        Route(DATASET + "/recipe", read_recipe),
+        Route(DATASET + "/choices", choices),
+        Route(DATASET + "/choices/{job:int}/images/{index:int}", preview_image),
+        Route(DATASET + "/trials", trial_status),
+        Route(DATASET + "/trials/{token}", trial_status),
+        Route(DATASET + "/trials/{token}/stop", trial_status, methods=["POST"]),
         *(
             Route(DATASET + suffix, edit, methods=["POST"])
             for suffix in ("/versions", "/activate", "/trials")
