@@ -79,6 +79,11 @@ def scene():
 
 if __name__ == "__main__":
     problem, shapes = triangle(), scene()
+    for task, sample in (("sft", problem), ("caption", shapes)):
+        (ROOT / f"samples-{task}.jsonl").write_text(
+            json.dumps(sample, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+    # Retain the original combined file for historical run comparisons.
     with (ROOT / "samples.jsonl").open("w", encoding="utf-8") as out:
         for row in (problem, shapes):
             print(json.dumps(row, ensure_ascii=False), file=out)

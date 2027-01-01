@@ -206,7 +206,7 @@ export const titles: Record<string, string> = {
   dense: '상세 캡션',
   short: '짧은 캡션',
   comparative: '비교 캡션',
-  mixed: 'SFT + 캡션',
+  mixed: '이전 혼합 데이터셋',
   unknown: '확인 필요',
   reference_leak: '정답·힌트 출처 노출',
   answer_mismatch: '정답 불일치',

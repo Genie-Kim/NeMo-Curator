@@ -18,7 +18,7 @@ from vlm_curator.pipeline import runner  # noqa: E402
 
 # Use the same dataset, controllable provider and redaction assertions as /trials.
 ds, model, client = editor.ds, editor.model, editor.client
-caption_ds, script = trials.ds, trials.script
+caption_ds, script = trials.caption_ds, trials.script
 
 
 def _input(client, node="judge_solution", **params):
@@ -161,7 +161,7 @@ def test_pin_keeps_the_input_and_original_comparison_across_edits(client, model,
     assert [r.operation for r in model.calls] == ["solve"] + ["judge_solution"] * 3
 
 
-def test_earlier_rejected_review_is_not_mistaken_for_last_attempt(client, model, monkeypatch):
+def test_rejection_stops_once_and_explicit_rerun_drops_earlier_review(client, model, monkeypatch):
     generate = model.generate
 
     def respond(request):
@@ -174,9 +174,13 @@ def test_earlier_rejected_review_is_not_mistaken_for_last_attempt(client, model,
 
     monkeypatch.setattr(model, "generate", respond)
     selection = _input(client)
+    first = _run(client, selection, "all")
+    assert first["status"] == "rejected"
+    assert first["steps"][-1]["id"] == "judge_solution"
+    assert [r.operation for r in model.calls] == ["solve", "judge_solution"]
     result = _run(client, selection, "all")
-    assert result["status"] == "rejected"
-    assert result["steps"][2]["id"] == "judge_solution"
+    assert result["status"] == "rejected" and result["calls"] == 1
+    assert result["before"] == first["after"]
     assert result["steps"][-1]["id"] == "check-solve"
     assert result["after"] is None
     assert post(client, "/debug/inspect", selection)["before"] is None
@@ -210,7 +214,7 @@ def test_conditional_caption_hides_annotations_in_cache_and_rendered_prompts(cap
         selection = dict(args, draft=draft, node="judge_conditions", mode="all")
         token = checked(browser.post(url, json=selection, headers=HEADERS), 202)["id"]
         step = _wait(browser, token, url=url)["result"]["after"]
-        assert step["input"]["text"] == "A red rectangle."
+        assert step["input"]["text"] == "A blue rectangle."
         assert "quote" not in step["output"]["checks"][0]
         assert "private-fact-1" in script.calls[-1].prompt
         assert "0.1, 0.2, 0.9, 0.8" not in step["prompt"]

@@ -59,10 +59,9 @@ class NodeInputs:
             **self._public(),
             **private,
         )
-        # Blind retries share the generator's model but render a separate prompt.
         return Request(
             "teacher",
-            operation.removeprefix("retry_"),
+            operation,
             prompt,
             self.images,
             Solution if self.job.kind == "sft" else Caption,

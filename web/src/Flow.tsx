@@ -136,7 +136,9 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
       hint: run?.rows ? num(run.rows) + '개 샘플' : 'train.jsonl',
       role: 'Input',
       explanation:
-        '입력 검증과 중복 제거 후 작업마다 이미지 1~2장을 읽습니다. 같은 샘플에서도 풀이, 캡션, 프로필에 따라 여러 작업이 생길 수 있습니다.',
+        run && (run.total > run.rows || p.candidates > 1)
+          ? '이전 실행 방식으로 생성된 기록입니다. 샘플별 작업 수와 시도 횟수는 샘플 및 결과에서 확인하세요.'
+          : '입력 검증과 중복 제거 후 샘플마다 이미지 1~2장을 함께 처리합니다. 한 샘플에 파이프라인을 한 번 실행하고, 루브릭을 설정한 롤아웃 구간만 반복합니다.',
     }
   if (op === 'exporting')
     return {
@@ -146,7 +148,13 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
       hint: run?.total ? num(run.counts.accepted) + '건 채택' : 'JSONL',
       role: 'Output',
       explanation:
-        '최종 후보는 규칙 검사를 통과해야 합니다. 풀이와 캡션은 각각 sft.jsonl, pretrain.jsonl에 저장하고 시도별 후보와 검수 결과는 audit.jsonl에 기록합니다.',
+        '검사를 통과한 최종 결과를 ' +
+        (p.sft && p.captions.length
+          ? '유형에 따라 sft.jsonl 또는 pretrain.jsonl'
+          : p.sft
+            ? 'sft.jsonl'
+            : 'pretrain.jsonl') +
+        '에 저장합니다. 후보와 검수 내역은 audit.jsonl에 기록합니다.',
     }
   if (op.startsWith('check-')) {
     const qa = op === 'check-solve'
@@ -175,7 +183,7 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
       ...llm,
       group: op,
       icon: op === 'solve' ? Sparkles : Image,
-      retry: p.blind_retry ? 'retry_' + op : undefined,
+      retry: run && p.blind_retry ? 'retry_' + op : undefined,
       explanation: ref
         ? op === 'solve'
           ? '정답과 힌트를 참고해 이미지와 질문만으로 이해할 수 있는 풀이를 생성합니다.'
@@ -428,7 +436,7 @@ function Graph({
   const [warning, warn] = useState('')
   const active = branches.filter((b) => has(graph, b))
   const visible = active.includes(branch) ? branch : active[0]
-  const tools = useGraphEdit(graph, defaultWorkflow, onWorkflowChange, visible, setBranch)
+  const tools = useGraphEdit(graph, defaultWorkflow, onWorkflowChange)
   const editing = !!tools
   const pick = (node: string) => (select && node !== 'exporting' ? select(node) : setId(node))
   const { steps, edges } = useMemo(
@@ -496,9 +504,12 @@ function Graph({
               {config.pipeline.conditioning === 'reference' ? '조건부 생성' : '블라인드 생성'}
             </span>
             <i />
-            {!ranges.length ? (
-              <span>최대 {config.pipeline.candidates}회 시도</span>
+            {run && (run.total > run.rows || config.pipeline.candidates > 1) ? (
+              <span>이전 실행 방식</span>
             ) : (
+              <span>샘플당 1회 실행</span>
+            )}
+            {!!ranges.length && (
               <button className="small rollout-enabled" onClick={() => showRollout(true)}>
                 롤아웃 {ranges.length}구간
                 {!!run?.stages.score_rollout && ' · ' + run.stages.score_rollout + '건 채점 중'}

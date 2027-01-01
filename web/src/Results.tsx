@@ -142,7 +142,7 @@ export function Samples({
                   <th>샘플 ID</th>
                   <th>유형</th>
                   <th>현재 단계</th>
-                  <th>시도</th>
+                  <th>출력 프로필</th>
                   <th>생성 결과 미리보기</th>
                   <th>업데이트</th>
                   <th />
@@ -161,13 +161,14 @@ export function Samples({
                       >
                         {job.sample_id}
                       </button>
-                      {job.profile && <small>{job.profile}</small>}
                     </td>
                     <td>{kindName(job.kind)}</td>
                     <td>
                       <Pill state={job.stage} />
                     </td>
-                    <td>{job.attempt || '—'}</td>
+                    <td className="profile-name" title={job.profile}>
+                      {job.profile || '—'}
+                    </td>
                     <td className="preview">
                       <div>{job.preview || '—'}</div>
                       {job.rejection && <small className="red">{label(job.rejection)}</small>}
@@ -195,29 +196,29 @@ export function Samples({
     </section>
   )
 }
-const operations = [
-  'started',
-  'resumed',
-  'rollout',
-  'score_rollout',
-  'loading',
-  'solve',
-  'caption',
-  'retry_solve',
-  'retry_caption',
-  'check',
-  'judge_solution',
-  'judge_caption',
-  'judge_conditions',
-  'accepted',
-  'rejected',
-  'failed',
-  'pending',
-  'exporting',
-  'completed',
-  'stopped',
-  'error',
-]
+function operations(run: Run) {
+  const pipeline = run.config?.pipeline
+  const stages =
+    pipeline?.workflow?.nodes.map((n) => (n.id.startsWith('check-') ? 'check' : n.id)) || []
+  return [
+    ...new Set([
+      'started',
+      'resumed',
+      ...(pipeline?.rollouts?.length ? ['rollout', 'score_rollout'] : []),
+      ...stages,
+      ...(pipeline?.blind_retry
+        ? stages.filter((id) => id === 'solve' || id === 'caption').map((id) => 'retry_' + id)
+        : []),
+      'accepted',
+      'rejected',
+      'failed',
+      'pending',
+      'completed',
+      'stopped',
+      'error',
+    ]),
+  ]
+}
 function EventList({ events, open }: { events: Events; open?: (id: number) => void }) {
   return (
     <div className="timeline">
@@ -237,7 +238,10 @@ function EventList({ events, open }: { events: Events; open?: (id: number) => vo
             <span />
           )}
           <span className="muted">
-            {item.kind && kindName(item.kind)} {item.attempt > 0 && ' · ' + item.attempt + '차'}
+            {item.kind && kindName(item.kind)}{' '}
+            {['rollout', 'score_rollout'].includes(item.stage)
+              ? ' · 후보 #' + item.attempt
+              : item.attempt > 1 && ' · ' + item.attempt + '차'}
           </span>
         </div>
       ))}
@@ -245,10 +249,6 @@ function EventList({ events, open }: { events: Events; open?: (id: number) => vo
   )
 }
 export function Timeline({ url, run, period, revision, open }: ViewProps) {
-  const custom =
-    run.config?.pipeline.workflow?.nodes
-      .filter((n) => n.op === 'rewrite' || n.op === 'review')
-      .map((n) => n.id) ?? []
   const [cursor, set] = useState<number[]>([0]),
     [stage, setStage] = useState('')
   const before = cursor[cursor.length - 1]
@@ -275,7 +275,7 @@ export function Timeline({ url, run, period, revision, open }: ViewProps) {
             }}
           >
             <option value="">모든 단계</option>
-            {[...operations, ...custom].map((s) => (
+            {operations(run).map((s) => (
               <option key={s} value={s}>
                 {label(s)}
               </option>
@@ -445,8 +445,9 @@ export function SampleDetail({
             <Pill state={j.stage} />
             <b>{kindName(j.kind)}</b>
             <span className="muted">
-              {j.profile && j.profile + ' · '}
-              {j.attempt}회 시도
+              {j.profile}
+              {!!j.rollout_ranges?.length && ' 롤아웃 ' + j.rollout_ranges.length + '구간'}
+              {j.attempts.length > 1 && ' ' + j.attempts.length + '회 시도'}
             </span>
           </div>
           <div className="images">
@@ -460,7 +461,7 @@ export function SampleDetail({
           </div>
           {prompt && <div className="question">{prompt}</div>}
           <div className="switch">
-            {['생성 결과', '시도별 검수', '타임라인'].map((name, i) => (
+            {['생성 결과', '검수 내역', '타임라인'].map((name, i) => (
               <button key={i} className={tab === i ? 'selected' : ''} onClick={() => set(i)}>
                 {name}
               </button>

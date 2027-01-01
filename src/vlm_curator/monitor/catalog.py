@@ -57,13 +57,14 @@ class Catalog:
         result = {"name": name, "kind": ds.kind, "runs": runs, "unavailable": warnings}
         try:
             registry = Registry(ds)
-            config, prompts = registry.load()
-            result.update(
-                registry.list(), config=public_config(config.model_dump(mode="json"), detail=detail)
-            )
-            result["backend_issue"] = backend_issue(config.pipeline.backend)
-            if detail:
-                result["templates"] = prompts.templates
+            result.update(registry.list())
+            # Archived datasets expose their recorded runs, never an executable config.
+            if ds.kind != "mixed":
+                config, prompts = registry.load()
+                result["config"] = public_config(config.model_dump(mode="json"), detail=detail)
+                result["backend_issue"] = backend_issue(config.pipeline.backend)
+                if detail:
+                    result["templates"] = prompts.templates
         except (ValueError, KeyError, OSError):
             result["error"] = "pipeline.toml과 프롬프트 버전을 확인하세요."
         if detail:

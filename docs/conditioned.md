@@ -1,6 +1,6 @@
 # 정답·힌트로 풀이 만들기와 필수 요소를 반영한 캡션
 
-[위키 홈](README.md) · [예제 입력](../examples/conditioned/samples.jsonl) · [Luna 설정](../configs/conditioned-luna.toml) · [기본·재시도 프롬프트](../src/vlm_curator/prompts/reference/) · [실험 기록](../examples/conditioned/metrics.json)
+[위키 홈](README.md) · [풀이 입력](../examples/conditioned/samples-sft.jsonl) · [캡션 입력](../examples/conditioned/samples-caption.jsonl) · [기본 프롬프트](../src/vlm_curator/prompts/reference/) · [실험 기록](../examples/conditioned/metrics.json)
 
 정답은 있지만 풀이가 없는 문제나, 캡션에 꼭 들어가야 할 위치·상황이 있는 이미지에 `conditioning = "reference"`를 사용한다. 생성 모델은 추가 자료를 보고, 학생에게는 원본에서 확인할 수 있는 설명을 학습시킨다. 생성에 어떤 자료를 썼는지는 `run.json`과 `audit.jsonl`에 남긴다.
 
@@ -23,27 +23,39 @@
 
 [기본 설정](../configs/local.toml)의 `[pipeline]` 안에서 `conditioning = "reference"`로 변경한다. 설정을 생략하면 기존 `blind` 모드로 실행한다. 이 모드에서는 문제의 정답은 로컬 대조에만 사용하며 힌트와 캡션 조건을 무시한다.
 
+**SFT 전용 파일**은 `sft = true`와 `captions = []`를 사용한다.
+
 ```jsonl
 {"sample_id":"q1","images":["triangle.png"],"question":"BD의 길이는 얼마인가? 풀이를 쓰고 마지막 줄에 숫자만 적어라.","gold_answer":"12","hints":["삼각형 ABC의 넓이를 두 가지 방법으로 계산할 수 있다."]}
+```
+
+**캡션 전용 파일**은 `sft = false`와 `captions = ["dense"]`를 사용한다.
+
+```jsonl
 {"sample_id":"c1","images":["shapes.png"],"caption_conditions":[{"fact":"왼쪽에 빨간 원이 있다.","bbox":[0.125,0.3,0.375,0.7]},{"fact":"노란 삼각형 바로 아래에 파란 정사각형이 있다."}]}
 ```
 
 - **정답만 있는 문제**에는 `question`과 `gold_answer`를 넣고 `hints`를 생략한다. 힌트는 접근법에 관한 선택적 조언이다. 문제에 필요한 전제라면 학생도 볼 수 있게 질문에 넣는다. 풀이를 학습시키려면 `answer_only`를 생략하거나 `false`로 둔다.
 - **캡션**은 `caption_conditions`의 각 `fact`를 필수로 다룬다. 정확한 상황 묘사만 있어도 된다. `bbox`가 있으면 그 안의 대상과 캡션의 위치 표현까지 검사한다. 서로 다른 사실은 나눠 쓰면 누락된 항목을 찾기 쉽다. 여러 필수 요소를 다룰 때는 `captions = ["dense"]`부터 시작한다.
 - **좌표**는 왼쪽 위를 원점으로 한 `[x1, y1, x2, y2]`다. 픽셀 경계값을 각각 `[왼쪽/W, 위/H, 오른쪽/W, 아래/H]`로 나눈다. 예를 들어 800×500에서 `[100,150,300,350]`은 `[0.125,0.3,0.375,0.7]`이다. 범위는 0~1이고 너비와 높이는 양수여야 한다.
-- **이미지 두 장**은 각 사실의 `image_index`에 1 또는 2를 쓴다. 기본은 1이다. 개별 캡션은 해당 이미지의 조건만 받고, `compare: true`인 비교 캡션은 원래 순서로 두 장을 받는다. `compare`를 생략하면 `requires_both`를 따른다. 두 장의 필수 사실을 모두 검사하려면 양쪽에 조건을 적는다.
-- **작업 범위**는 활성화한 종류와 입력 필드로 결정한다. `reference`에서 질문이 있으면 SFT, 조건이 있는 이미지는 개별 캡션, 비교가 활성화된 두 장에 조건이 하나라도 있으면 비교 캡션을 만든다. 한 행에 두 작업을 같이 넣어도 풀이에는 캡션 조건을, 캡션에는 문제·정답·힌트를 전달하지 않는다.
+- **이미지 두 장**은 각 사실의 `image_index`에 1 또는 2를 쓴다. 기본은 1이다. 두 이미지를 원래 순서로 함께 처리한다. [비교 캡션이 활성화된 경우](data.md#한-행에서-생성할-작업) 기본적으로 두 장의 차이와 공통점을 설명한다. 두 장의 필수 사실을 모두 검사하려면 양쪽에 조건을 적는다.
+- **작업 종류**는 데이터셋이 정한다. SFT는 질문과 정답이 있어야 하고, `reference` 캡션은 필수 사실이 있어야 한다. 풀이 요청에는 캡션 조건을, 캡션 요청에는 문제·정답·힌트를 전달하지 않는다.
 
 로그인한 [Codex CLI](codex-luna.md)에서 아래 명령을 실행할 수 있다. `validate`만 오프라인 검사다. 실제 실행은 Codex 이용량을 사용하므로 매번 새 폴더를 지정하거나 [재개 조건](operations.md)을 확인한다.
 
 ```sh
 uv run vlm-curator validate --config configs/conditioned-luna.toml \
-  --input examples/conditioned/samples.jsonl
+  --input examples/conditioned/samples-sft.jsonl
+uv run vlm-curator validate --config configs/conditioned-luna-captions.toml \
+  --input examples/conditioned/samples-caption.jsonl
+
 uv run vlm-curator run --config configs/conditioned-luna.toml \
-  --input examples/conditioned/samples.jsonl --output runs/reference-demo
+  --input examples/conditioned/samples-sft.jsonl --output runs/reference-sft
+uv run vlm-curator run --config configs/conditioned-luna-captions.toml \
+  --input examples/conditioned/samples-caption.jsonl --output runs/reference-caption
 ```
 
-전체 데이터에는 `--input data/train.jsonl --workers 10`을 사용한다. 모델 서버와 [NVIDIA 백엔드](nvidia.md)에도 같은 모드가 적용된다. Luna 예제는 동시 작업 2개와 후보 1개로 제한했다. 통신 재시도를 제외하면 한 후보당 풀이 최대 2회, 캡션 최대 3회 요청한다.
+전체 데이터에는 `--input data/train.jsonl --workers 10`을 사용한다. 모델 서버와 [NVIDIA 백엔드](nvidia.md)에도 같은 모드가 적용된다. 두 Luna 예제 모두 동시 작업 상한이 2개다. 기본 경로에서는 샘플 한 건에 대해 풀이 최대 2회, 캡션 최대 3회 요청한다.
 
 ## 채택 기준과 프롬프트 조정
 
@@ -59,10 +71,10 @@ uv run vlm-curator run --config configs/conditioned-luna.toml \
 
 ```sh
 uv run vlm-curator prompts --conditioning reference --output prompts/ref-v2
-# prompts/ref-v2/solve.txt 또는 caption.txt를 편집한다.
+# prompts/ref-v2/solve.txt를 편집한다.
 uv run vlm-curator run --config configs/conditioned-luna.toml \
-  --input examples/conditioned/samples.jsonl --prompt-dir prompts/ref-v2 --output runs/ref-v2
-uv run vlm-curator compare runs/reference-demo runs/ref-v2 --changes runs/ref-diff.jsonl
+  --input examples/conditioned/samples-sft.jsonl --prompt-dir prompts/ref-v2 --output runs/ref-v2
+uv run vlm-curator compare runs/reference-sft runs/ref-v2 --changes runs/ref-diff.jsonl
 ```
 
 `solve.txt`에는 `${question}`과 `${reference}`가 필요하다. `caption.txt`에는 `${kind}`와 `${conditions}`가 필요하며 두 생성 템플릿 모두 `${attempt}`를 쓸 수 있다. `judge_conditions.txt`는 `${conditions}`와 `${candidate}`를 요구한다. 나머지 두 검수 템플릿은 [기본 모드의 변수](prompts.md)만 받는다. 검수 기준을 고정하고 생성 템플릿만 바꿔 실험한다.
@@ -74,7 +86,7 @@ uv run vlm-curator compare runs/reference-demo runs/ref-v2 --changes runs/ref-di
 “정답을 3이라고 했으므로”는 출처를 드러낸다. “따라서 정답은 3이다”는 정상적인 결론이다. 숫자나 ‘정답’이라는 단어 하나만으로 구별할 수 없으므로 두 단계로 검사한다.
 
 1. [로컬 검사](../src/vlm_curator/conditioning.py)에서 정답을 전달받았다는 표현과 주석·캡션 출처를 언급하는 표현을 찾는다. 걸린 후보는 모델 검수 전에 제외한다.
-2. 조건부 검수의 `judge_solution`과 `judge_caption`은 후보가 추가 자료를 받았다고 밝힌 구절을 `source_mention`에 그대로 인용한다. 이런 언급이 없으면 빈 문자열을 쓴다. 인용이 있으면 다른 항목이 모두 통과해도 `reference_leak`으로 제외한다. 후보 횟수가 남으면 새로 생성한다.
+2. 조건부 검수의 `judge_solution`과 `judge_caption`은 후보가 추가 자료를 받았다고 밝힌 구절을 `source_mention`에 그대로 인용한다. 이런 언급이 없으면 빈 문자열을 쓴다. 인용이 있으면 다른 항목이 모두 통과해도 `reference_leak`으로 제외한다. 검수에서 탈락하면 처리를 마친다. 여러 후보를 각각 검수하려면 [롤아웃 구간](rollouts.md)에 해당 검수 노드를 포함한다.
 
 파란 원 세 개가 있는 [같은 이미지](../examples/images/a.png)를 놓고 고정된 풀이와 캡션의 첫 구절만 바꿔 [Luna 검수 결과](../examples/conditioned/attribution-check.json)를 비교했다. 기존 검수는 “정답을 3이라고 했으므로”를 붙인 풀이까지 채택했다. 보완 후 해당 문구는 로컬 검사와 별도로 실행한 Luna 검수 양쪽에서 걸렸다. “함께 받은 묘사를 참고하면”은 로컬 검사를 지나갔지만 검수기가 해당 구절을 인용했다. 두 문구를 뺀 후보는 각각 통과했다. 이 실험은 직접 작성한 후보에 대한 검수 시험으로 자연 발생하는 누출 빈도를 측정하지 않았다.
 
@@ -97,7 +109,7 @@ uv run vlm-curator compare runs/reference-demo runs/ref-v2 --changes runs/ref-di
 uv run vlm-curator run --config configs/conditioned-luna.toml \
   --input examples/luna/samples.jsonl --limit 1 --output runs/ref-pair
 uv run vlm-curator run --config configs/conditioned-luna.toml \
-  --input examples/conditioned/contradictions.jsonl --output runs/ref-negative
+  --input examples/conditioned/contradictions.jsonl --limit 1 --output runs/ref-negative
 uv run python examples/conditioned/check_region.py
 ```
 

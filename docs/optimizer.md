@@ -12,9 +12,9 @@ uv run vlm-curator optimize datasets/diagram-sft --target solve --plan \
   --generations 2 --population 2 --max-calls 18
 ```
 
-`dev.jsonl`과 `holdout.jsonl`에 해당 작업이 각각 하나 이상 있어야 한다. 풀이 최적화에서는 단답형과 질문 없는 행을 제외한다. 두 파일은 처음에 고정하고 학습용 입력과의 중복, 경로, 작업 수를 검사한다. 각 평가에서는 첫 후보만 생성·검수한다. 일반 생성의 `candidates`와 `blind_retry` 설정은 유지된다.
+`dev.jsonl`과 `holdout.jsonl`에 해당 작업이 각각 하나 이상 있어야 한다. 풀이 최적화에서는 단답형과 질문 없는 행을 제외한다. 두 파일은 처음에 고정하고 학습용 입력과의 중복, 경로, 작업 수를 검사한다. 각 평가에서는 첫 후보만 생성·검수한다. 최적화 실험에서는 운영 파이프라인의 [롤아웃 구간](rollouts.md)을 반복하지 않는다. 별도 평가 횟수는 `repeats`로 지정한다.
 
-[편집한 파이프라인](editor.md)에서는 대상 경로의 다듬기·추가 검수도 각각 한 번의 호출로 계산한다. 규칙 검사는 모델을 호출하지 않는다. 최적화 점수는 **최종 문장**을 평가하므로 마지막 다듬기 뒤에 풀이 검수 또는 캡션 검수가 필요하다. 조건부 캡션에는 조건 검수도 있어야 한다. 이 조건을 충족하지 않으면 계획 단계에서 필요한 노드 이름을 알려 준다. 최적화 결과를 버전으로 저장할 때는 원래 다른 경로와 설정도 유지한다.
+[편집한 파이프라인](editor.md)에서는 대상 경로의 다듬기·추가 검수도 각각 한 번의 호출로 계산한다. 규칙 검사는 모델을 호출하지 않는다. 최적화 점수는 **최종 문장**을 평가하므로 마지막 다듬기 뒤에 풀이 검수 또는 캡션 검수가 필요하다. 조건부 캡션에는 조건 검수도 있어야 한다. 이 조건을 충족하지 않으면 계획 단계에서 필요한 노드 이름을 알려 준다. 최적화 결과를 버전으로 저장할 때는 원래 경로와 롤아웃 설정을 유지한다.
 
 | 데이터셋의 `optimizer.toml` | CLI | 기본값 | 의미 |
 |---|---|---:|---|
@@ -40,7 +40,7 @@ uv run vlm-curator optimize datasets/diagram-sft --target solve --plan \
 uv run vlm-curator optimize datasets/diagram-sft --target solve --name solve-v1 \
   --generations 2 --population 2 --max-calls 18
 
-uv run vlm-curator optimize datasets/document-mixed --target caption --name cap-v1 \
+uv run vlm-curator optimize datasets/document-caption --target caption --name cap-v1 \
   --generations 1 --population 1 --repeats 2 --max-calls 25
 ```
 
@@ -53,7 +53,7 @@ uv run vlm-curator optimize datasets/document-mixed --target caption --name cap-
 
 `propose` 요청은 Teacher 기본 모델을 사용한다. 작업 종류, 언어·길이 범위, 부모 지시문, 집계된 탈락 원인과 점수만 보낸다. 질문, 정답·힌트·좌표, 원본 이미지, 검수 사유 원문은 제외한다. 실제 생성과 검수에는 [노드별 설정](operations.md#모델과-노드-설정)과 [조건부 입력 규칙](conditioned.md)이 적용된다.
 
-`--profile ko-short`처럼 한 프로필에만 적용할 수 있다. 프로필을 생략하면 전체에 공통으로 적용하고 `profile_mode`도 유지한다. 검증된 풀이 버전을 활성화한 뒤 캡션을 최적화하면 기존 풀이 개선 지시문을 보존한다. 사용자 정의 프롬프트, 언어·길이 규칙, 출력 스키마, 별도 검수 및 독립 재시도 지시문은 탐색 대상에서 제외한다.
+`--profile ko-short`처럼 한 프로필에만 적용할 수 있다. 프로필을 생략하면 전체에 공통으로 적용하고 `profile_mode`도 유지한다. 풀이와 캡션은 데이터셋별로 독립적인 버전과 최적화 이력을 보관한다. 사용자 정의 노드의 지시문, 언어·길이 규칙, 출력 스키마, 검수 지시문은 탐색 대상에서 제외한다.
 
 ## 3. 점수 해석
 

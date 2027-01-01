@@ -332,3 +332,33 @@ def test_live_stage_not_cached_when_mount_keeps_old_mtime(finished, client):
             os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
             info = get(client, DATASET)["run"]
             assert info["state"] == "running" and info["stages"][stage] == 1
+
+
+@pytest.mark.parametrize("explicit_graph", [False, True])
+def test_legacy_mixed_runs_remain_readable_but_never_executable(
+    dataset, finished, client, explicit_graph
+):
+    from vlm_curator.workflow import recorded_workflow
+
+    # Simulate a pre-migration workspace. No writable settings can instantiate this graph.
+    (dataset.root / "dataset.toml").write_text('kind = "mixed"\n')
+    with closing(sqlite3.connect(finished / "state.sqlite3")) as db, db:
+        meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
+        pipeline = meta["config"]["pipeline"]
+        pipeline.update(captions=["short", "dense", "comparative"], candidates=3, blind_retry=True)
+        if explicit_graph:
+            pipeline["workflow"] = recorded_workflow(pipeline).model_dump(mode="json")
+        db.execute("UPDATE run SET meta=?", (json.dumps(meta),))
+
+    detail = get(client, DATASET, run="v1")
+    assert detail["kind"] == "mixed" and "config" not in detail and not detail["unavailable"]
+    archived = detail["run"]["config"]["pipeline"]
+    assert archived["candidates"] == 3 and archived["blind_retry"]
+    assert {
+        edge["target"] for edge in archived["workflow"]["edges"] if edge["source"] == "loading"
+    } == {"solve", "caption"}
+    assert get(client, RUN + "/jobs/1")["stage"] == "accepted"
+    for options in ({"name": "new"}, {"name": "v1", "resume": True}):
+        response = client.post(DATASET + "/start", json=options, headers=HEADERS)
+        assert response.status_code == 409 and "조회 전용" in response.text
+    assert not (dataset.runs / "new").exists()

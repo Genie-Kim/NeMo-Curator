@@ -105,7 +105,7 @@ def draft(client):
     proposal = {k: recipe[k] for k in ("version", "revision", "templates", "settings")}
     proposal["templates"]["solve"] += "\nDRAFT"
     proposal["settings"]["teacher"]["model"] = "preview-teacher"
-    proposal["settings"]["pipeline"]["candidates"] = 2
+    proposal["settings"]["pipeline"]["workers"] = 2
     return proposal
 
 
@@ -230,6 +230,10 @@ def test_invalid_drafts_fail_before_dispatch_or_write(client, ds, model):
     payload = preview(client)
     payload["draft"]["templates"]["solve"] = "missing variables"
     post(client, "/trials", payload, 409)
+    retry = preview(client)
+    retry["draft"]["settings"]["pipeline"]["candidates"] = 2
+    post(client, "/trials", retry, 409)
+    post(client, "/versions", {"name": "retry", "draft": retry["draft"]}, 409)
     proposal = draft(client)
     proposal["settings"]["teacher"]["base_url"] = "https://private-provider.example.org"
     post(client, "/versions", {"name": "unsafe", "draft": proposal}, 409)

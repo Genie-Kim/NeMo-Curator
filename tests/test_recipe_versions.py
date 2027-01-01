@@ -26,11 +26,11 @@ def draft(ds, version=None):
 
 
 def test_save_preview_activate_and_rollback_are_dataset_local(ds, tmp_path, capsys):
-    other = create(tmp_path / "사진")
+    other = create(tmp_path / "사진", kind="caption")
     original = describe(ds)
     edit = draft(ds)
     edit.templates["solve"] += "\n근거로 사용한 식을 검산한다."
-    edit.settings["pipeline"].update(workers=4, candidates=7, tolerance=0.5)
+    edit.settings["pipeline"].update(workers=4, tolerance=0.5)
     edit.settings["teacher"].update(model="teacher-v2", temperature=0.2)
     edit.settings["judge"]["max_tokens"] = 1234
     config, prompts = validated(ds, edit)
@@ -48,7 +48,7 @@ def test_save_preview_activate_and_rollback_are_dataset_local(ds, tmp_path, caps
     active = activate(ds, "검산.v1", expected_active="base")
     assert active["version"] == active["active"] == "검산.v1"
     loaded, live = Registry(ds).load()
-    assert loaded.pipeline.workers == 4 and loaded.pipeline.candidates == 7
+    assert loaded.pipeline.workers == 4 and loaded.pipeline.tolerance == 0.5
     assert loaded.teacher.model == "teacher-v2" and loaded.judge.max_tokens == 1234
     assert live.templates == prompts.templates
     assert main(["dataset", "activate", str(ds.root), "base"]) == 0
@@ -109,13 +109,12 @@ def test_first_profile_uses_preserved_language_variables_and_default_template(ds
     assert json.loads(capsys.readouterr().out)["version"] == "with-profile"
 
 
-def test_codex_effort_retry_and_removing_seeded_profiles(tmp_path):
+def test_codex_effort_single_pass_and_removing_seeded_profiles(tmp_path):
     source = tmp_path / "config.toml"
     source.write_text("""
 [pipeline]
 backend = "codex"
 conditioning = "reference"
-blind_retry = true
 profile_mode = "sample"
 profile_seed = 5
 [[pipeline.profiles]]
@@ -130,18 +129,16 @@ model = "judge"
     edit = draft(ds)
     assert edit.settings["teacher"] == {"model": "teacher", "effort": "medium"}
     edit.settings["teacher"]["effort"] = "high"
-    edit.settings["pipeline"].update(profiles=[], profile_mode="all", candidates=1)
-    edit.templates["retry_solve"] += "\n독립적으로 계산한다."
-    with pytest.raises(ConflictError, match="blind_retry"):
-        validated(ds, edit)
-    edit.settings["pipeline"]["candidates"] = 2
+    edit.settings["pipeline"]["profiles"] = []
+    edit.templates["solve"] += "\n독립적으로 계산한다."
     publish(ds, edit, "no-profile")
     config, prompts = Registry(ds).load("no-profile")
     assert config.teacher.effort == "high"
     assert config.pipeline.profile_seed == 0 and not config.pipeline.profiles
-    assert "계산한다" in prompts.templates["retry_solve"]
-    edit.templates["retry_caption"] += "\n$conditions"
-    with pytest.raises(ConflictError, match="retry_caption"):
+    assert "계산한다" in prompts.templates["solve"]
+    assert not any(name.startswith("retry_") for name in prompts.templates)
+    edit.templates["judge_caption"] += "\n$conditions"
+    with pytest.raises(ConflictError, match="judge_caption"):
         validated(ds, edit)
 
 
@@ -159,6 +156,10 @@ def test_reject_unsafe_version_names(ds, name):
         ("judge", "api_key_env", "PRIVATE"),
         ("pipeline", "prompt_dir", "PRIVATE"),
         ("pipeline", "backend", "PRIVATE"),
+        ("pipeline", "candidates", 2),
+        ("pipeline", "blind_retry", True),
+        ("pipeline", "sft", False),
+        ("pipeline", "captions", ["dense"]),
         ("pipeline", "workers", 129),
         ("pipeline", "workers", True),
         ("pipeline", "tolerance", float("inf")),
@@ -264,9 +265,9 @@ def test_optimizer_preserves_complete_manual_recipe_outside_trial_scope(ds):
     edit = draft(ds)
     edit.settings["pipeline"].update(
         workers=3,
-        candidates=5,
+        rollouts=[dict(input="solve", output="solve", count=5, rubrics=[dict(kind="answer")])],
         profiles=[{"name": n, "language": "ko"} for n in ("one", "two")],
-        node_models={"caption": {"model": "specialist", "temperature": 0.25, "max_tokens": 123}},
+        node_models={"solve": {"model": "specialist", "temperature": 0.25, "max_tokens": 123}},
     )
     saved = publish(ds, edit, "manual")
 
@@ -294,6 +295,7 @@ def test_optimizer_preserves_complete_manual_recipe_outside_trial_scope(ds):
 
     settings = SearchSettings(generations=1, population=1, max_calls=9)
     exp = Experiment(ds, "solve", settings, profile="one", version="manual")
+    assert not exp.config.pipeline.rollouts
     result = exp.execute("tuned", backend=Backend())
     assert result["version"] == "tuned"
     tuned = describe(ds, "tuned")

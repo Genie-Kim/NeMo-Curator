@@ -1,10 +1,10 @@
+# 풀이 데이터 전용. 모든 입력 행에 question과 gold_answer가 필요하다.
 [pipeline]
 backend = "codex"
 conditioning = "reference"
 workers = 4
-candidates = 2
 failure_limit = 2
-captions = ["comparative"]
+captions = []
 prompt_dir = "../examples/natural/prompts/quality"
 
 [teacher]

@@ -34,7 +34,8 @@ export function workflowError(graph: Workflow) {
   if (ids.size !== graph.nodes.length) return '노드 ID가 중복되었습니다.'
   if (!ids.has('loading') || !ids.has('exporting'))
     return '입력 데이터와 결과 저장 노드가 필요합니다.'
-  if (!branches.some((id) => ids.has(id))) return '노드 추가에서 생성 경로를 하나 이상 추가하세요.'
+  if (branches.filter((id) => ids.has(id)).length !== 1)
+    return '데이터셋에는 생성 경로가 하나 필요합니다. 노드 추가에서 생성 노드를 확인하세요.'
   for (const { source, target } of graph.edges) {
     if (!ids.has(source) || !ids.has(target)) return '삭제된 노드와 연결된 선이 있습니다.'
     if (source === 'exporting' || target === 'loading' || source === target)
@@ -80,25 +81,18 @@ export function connect(graph: Workflow, { source, target }: Wire, previous?: Wi
     (source === 'loading') !== isBranch(target)
   )
     return null
-  const edges = rest.edges.filter(
-    (e) =>
-      (source === 'loading' || e.source !== source) &&
-      (target === 'exporting' || e.target !== target),
-  )
+  const edges = rest.edges.filter((e) => e.source !== source && e.target !== target)
   if (path({ ...graph, edges }, target).includes(source)) return null
   return { ...graph, edges: [...edges, { source, target }] }
 }
 
 export function arrange(graph: Workflow): Workflow {
-  const routes = branches.map((branch) => path(graph, branch)).filter((p) => p.length)
+  const branch = branches.find((id) => has(graph, id))
+  const route = branch ? path(graph, branch) : []
   const positions = new Map<string, { x: number; y: number }>()
   positions.set('loading', { x: 0, y: 0 })
-  routes.forEach((route, i) =>
-    route.forEach((id, j) =>
-      positions.set(id, { x: 230 * (j + 1), y: routes.length > 1 ? (i ? 110 : -110) : 0 }),
-    ),
-  )
-  positions.set('exporting', { x: 230 * (1 + Math.max(0, ...routes.map((r) => r.length))), y: 0 })
+  route.forEach((id, j) => positions.set(id, { x: 230 * (j + 1), y: 0 }))
+  positions.set('exporting', { x: 230 * (1 + route.length), y: 0 })
   // Detached components stay visible below the connected paths.
   let index = 0
   return {

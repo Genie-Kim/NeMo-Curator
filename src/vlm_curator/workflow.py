@@ -1,6 +1,7 @@
-"""A workflow routes each independently scheduled SFT or caption job along one path."""
+"""A dataset owns one linear generation path with explicit rollout sections."""
 
 import re
+from itertools import pairwise
 from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import Field, model_validator
@@ -31,7 +32,6 @@ _STEPS = {
 _ANCHORS = {"loading", "exporting"}
 # Keep initial spacing consistent with the editor's automatic layout.
 _COLUMN_WIDTH = 230
-_ROW_OFFSET = 110
 
 
 class WorkflowNode(Settings):
@@ -57,7 +57,9 @@ class WorkflowEdge(Settings):
     target: str = Field(max_length=32)
 
 
-class Workflow(Settings):
+class RecordedWorkflow(Settings):
+    """Read-only graph for audit and comparison, including historical multi-path runs."""
+
     nodes: list[WorkflowNode] = Field(min_length=3, max_length=32)
     edges: list[WorkflowEdge] = Field(min_length=2, max_length=32)
 
@@ -67,7 +69,7 @@ class Workflow(Settings):
         return self
 
     def paths(self) -> dict[str, list[WorkflowNode]]:
-        """Follow links, independent of array order or layout. Only anchors may be shared."""
+        """Follow links independently of array order or layout."""
         nodes = {node.id: node for node in self.nodes}
         if len(nodes) != len(self.nodes) or not _ANCHORS <= nodes.keys():
             raise ValueError("Workflow requires unique nodes including loading and exporting")
@@ -83,7 +85,7 @@ class Workflow(Settings):
                     raise ValueError("Each workflow path must start with a generator")
                 starts.append(edge.target)
             elif edge.source in following:
-                raise ValueError("Only loading can have multiple outgoing connections")
+                raise ValueError("A node cannot have multiple outgoing connections")
             else:
                 following[edge.source] = edge.target
 
@@ -107,40 +109,60 @@ class Workflow(Settings):
             raise ValueError("All nodes must belong to a complete generation path")
         return paths
 
+
+class Workflow(RecordedWorkflow):
+    """Only a single path is executable or editable."""
+
+    @model_validator(mode="after")
+    def check_connections(self):
+        if len(self.paths()) != 1:
+            raise ValueError("A workflow requires exactly one generation path")
+        return self
+
     def only(self, target: str) -> "Workflow":
-        """Project a mixed workflow onto one task for scoped datasets and optimizer trials."""
+        """Require the requested task when importing a workflow or running an experiment."""
         path = self.paths().get(target)
         if not path:
             raise ValueError(f"Workflow has no {target} path")
-        keep = _ANCHORS | {node.id for node in path}
-        return Workflow(
-            nodes=[n for n in self.nodes if n.id in keep],
-            edges=[e for e in self.edges if e.source in keep and e.target in keep],
-        )
+        return self
 
 
-def default_workflow(settings: "PipelineSettings") -> Workflow:
-    """Mirror the original processing order for datasets without a saved workflow."""
+def _layout(sft: bool, caption: bool, reference: bool) -> dict:
     branches: list[list[Operation]] = []
-    if settings.sft:
+    if sft:
         branches.append(["solve", "check-solve", "judge_solution"])
-    if settings.captions:
+    if caption:
         branches.append(["caption", "check-caption", "judge_caption"])
-        if settings.conditioning == "reference":
+        if reference:
             branches[-1].append("judge_conditions")
     nodes = [WorkflowNode(id="loading", op="loading", x=0, y=0)]
     edges = []
     for i, branch in enumerate(branches):
-        y = 0 if len(branches) == 1 else (-_ROW_OFFSET if i == 0 else _ROW_OFFSET)
-        previous = "loading"
-        for column, op in enumerate(branch, start=1):
-            nodes.append(WorkflowNode(id=op, op=op, x=_COLUMN_WIDTH * column, y=y))
-            edges.append(WorkflowEdge(source=previous, target=op))
-            previous = op
-        edges.append(WorkflowEdge(source=previous, target="exporting"))
-    x = _COLUMN_WIDTH * (1 + max(map(len, branches)))
+        y = 0 if len(branches) == 1 else (-110 if i == 0 else 110)
+        nodes.extend(
+            WorkflowNode(id=op, op=op, x=_COLUMN_WIDTH * column, y=y)
+            for column, op in enumerate(branch, 1)
+        )
+        edges.extend(
+            WorkflowEdge(source=a, target=b) for a, b in pairwise(["loading", *branch, "exporting"])
+        )
+    x = _COLUMN_WIDTH * (1 + max(map(len, branches), default=0))
     nodes.append(WorkflowNode(id="exporting", op="exporting", x=x, y=0))
-    return Workflow(nodes=nodes, edges=edges)
+    return {"nodes": nodes, "edges": edges}
+
+
+def recorded_workflow(pipeline: dict) -> RecordedWorkflow:
+    """Past snapshots may use task and retry settings no longer valid for execution."""
+    graph = pipeline.get("workflow") or _layout(
+        pipeline["sft"], bool(pipeline["captions"]), pipeline.get("conditioning") == "reference"
+    )
+    return RecordedWorkflow.model_validate(graph)
+
+
+def default_workflow(settings: "PipelineSettings") -> Workflow:
+    return Workflow.model_validate(
+        _layout(settings.sft, bool(settings.captions), settings.conditioning == "reference")
+    )
 
 
 def resolve_workflow(settings: "PipelineSettings") -> Workflow:

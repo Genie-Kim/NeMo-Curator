@@ -11,7 +11,7 @@ from pydantic_core import PydanticCustomError
 from .model_settings import CodexModel, OpenAIModel, Settings, Temperature, TokenLimit
 from .model_settings import ModelSettings as ModelSettings
 from .profiles import Effort, Profile
-from .workflow import Workflow, resolve_workflow
+from .workflow import RecordedWorkflow, Workflow, resolve_workflow
 
 Conditioning = Literal["blind", "reference"]
 Node = Literal["solve", "caption", "judge_solution", "judge_caption", "judge_conditions"]
@@ -91,26 +91,37 @@ class RolloutSettings(Settings):
                 )
 
 
-class PipelineSettings(Settings):
+class PipelineSnapshot(Settings):
+    """Validate stored run metadata for read-only views, including older recipes."""
+
     backend: Literal["openai", "designer", "curator", "codex"] = "openai"
     node_models: dict[Node, OpenAIModel | CodexModel] = Field(default_factory=dict)
     conditioning: Conditioning = "blind"
     blind_retry: bool = False
     profiles: list[Profile] = Field(default_factory=list)
-    profile_mode: Literal["all", "sample"] = "all"
+    profile_mode: Literal["all", "sample"] = "sample"
     profile_seed: int = 0
     workers: int = Field(default=10, ge=1)
     failure_limit: int = Field(default=20, ge=1)
-    candidates: int = Field(default=3, ge=1)
+    candidates: int = Field(default=1, ge=1)
     tolerance: float = Field(default=0.0, ge=0)
     sft: bool = True
     captions: list[Literal["short", "dense", "comparative"]] = Field(
-        default_factory=lambda: ["short", "dense", "comparative"]
+        default_factory=lambda data: [] if data.get("sft", True) else ["dense", "comparative"]
     )
     prompt_dir: Path | None = None
     image_root: Path | None = None
-    workflow: Workflow | None = None
+    workflow: RecordedWorkflow | None = None
     rollouts: list[RolloutSettings] = Field(default_factory=list, max_length=2)
+
+
+class PipelineSettings(PipelineSnapshot):
+    """Executable settings cannot expand a sample or restart its generation path."""
+
+    # Keep inert values readable in existing TOML files and immutable versions.
+    blind_retry: Literal[False] = False
+    candidates: int = Field(default=1, strict=True, ge=1, le=1)
+    workflow: Workflow | None = None
 
     @field_validator("workflow")
     @classmethod
@@ -141,42 +152,45 @@ class PipelineSettings(Settings):
     def select_tasks(self):
         if len({p.name for p in self.profiles}) != len(self.profiles):
             raise ValueError("Duplicate profile name")
-        if not self.profiles and (self.profile_mode == "sample" or self.profile_seed):
+        if not self.profiles and self.profile_seed:
             raise ValueError("Profile selection requires at least one profile")
-        if self.blind_retry and (self.conditioning != "reference" or self.candidates < 2):
-            raise ValueError("blind_retry requires reference conditioning and candidates >= 2")
+        if self.profile_mode == "all" and len(self.profiles) > 1:
+            raise ValueError("Use profile_mode='sample' to assign one profile per sample")
+        if self.sft and self.captions:
+            raise ValueError(
+                "Use separate SFT and caption datasets. Choose sft=true with captions=[] or sft=false"
+            )
         if not self.sft and not self.captions:
             raise ValueError("Enable SFT or at least one caption type")
         if len(self.captions) != len(set(self.captions)):
             raise ValueError("Duplicate caption types")
+        if {"short", "dense"} <= set(self.captions):
+            raise ValueError("Choose either short or dense. Use profiles for varying lengths")
         return self
 
     @model_validator(mode="after")
     def check_rollouts(self):
         if not self.rollouts:
             return self
-        # Workflow.paths() excludes shared anchors and guarantees that each
-        # contiguous slice has exactly one incoming and one outgoing edge.
-        paths = resolve_workflow(self).paths()
-        ports = {
-            node.id: (branch, i) for branch, path in paths.items() for i, node in enumerate(path)
-        }
+        # The only executable path is linear and excludes loading and exporting.
+        ((branch, path),) = resolve_workflow(self).paths().items()
+        ports = {node.id: i for i, node in enumerate(path)}
         occupied: set[str] = set()
         for segment in self.rollouts:
             start = ports.get(segment.input)
             end = ports.get(segment.output)
-            if not start or not end or start[0] != end[0] or start[1] > end[1]:
+            if start is None or end is None or start > end:
                 raise PydanticCustomError(
                     "rollout_path", "Rollout endpoints must be ordered nodes on one active path"
                 )
-            nodes = paths[start[0]][start[1] : end[1] + 1]
+            nodes = path[start : end + 1]
             included = {node.id for node in nodes}
             if occupied & included:
                 raise PydanticCustomError(
                     "rollout_overlap", "Rollout ranges may not share any node"
                 )
             occupied.update(included)
-            segment.check_output(start[0], nodes[-1].op)
+            segment.check_output(branch, nodes[-1].op)
         return self
 
 

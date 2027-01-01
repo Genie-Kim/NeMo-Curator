@@ -2,13 +2,11 @@
 [pipeline]
 backend = "openai"  # openai | designer | curator
 conditioning = "blind"  # reference를 선택하면 생성 때 정답과 주석을 사용
-# blind_retry = true  # reference + candidates >= 2일 때, 두 번째 후보부터 정답·주석 없이 생성
 workers = 10
 failure_limit = 20  # 연속 처리 실패 시 대기 중인 작업을 남기고 중단
-candidates = 3
 tolerance = 0.0
 sft = true
-captions = ["short", "dense", "comparative"]
+captions = []
 # 아래 두 경로는 이 TOML 파일 기준. 기본값은 내장 프롬프트와 JSONL의 부모 폴더.
 # prompt_dir = "../prompts/v2"
 # image_root = "../data/images"

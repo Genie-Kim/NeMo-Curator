@@ -222,7 +222,7 @@ export function Dashboard({
             {!datasets.length && (
               <>
                 <p>작업 공간을 만든 뒤 train.jsonl과 이미지를 추가하세요.</p>
-                <code>vlm-curator dataset init datasets/my-project --kind mixed</code>
+                <code>vlm-curator dataset init datasets/my-project --kind sft</code>
               </>
             )}
           </Empty>

@@ -14,23 +14,23 @@
 | `pipeline.node_models` | [노드별 모델 설정](editor.md#모델과-출력-설정). 지정하지 않은 단계는 `teacher` 또는 `judge` 설정 사용 |
 | `pipeline.conditioning` | 기본 `blind`. 정답·힌트와 캡션 필수 요소를 사용하려면 [`reference`](conditioned.md) |
 | `pipeline.workers` | 동시 작업 상한. 기본 10, CLI의 `--workers`가 우선 |
-| `pipeline.candidates` | 롤아웃이 없는 경로에서 문제당 최대 풀이 후보 수. 기본 3. `reference` 또는 출력 프로필 사용 시 캡션에도 적용. 처음 통과한 후보에서 중단 |
 | `pipeline.rollouts` | 입력과 출력 포트가 지정된 구간을 최대 두 개까지 반복한다. 각 구간의 최고점 결과 하나만 다음 단계에 전달한다. [루브릭과 설정 예제](rollouts.md) |
-| `pipeline.profiles`, `profile_mode`, `profile_seed` | [언어·분량·추론 강도](profiles.md)를 여러 버전으로 생성하거나 작업별 하나씩 배정 |
-| `pipeline.blind_retry` | 기본 `false`. `reference`와 `candidates >= 2`를 설정하고 켜면 두 번째 후보부터 원본으로만 다시 생성한다. [실험과 검수 방법](natural.md) |
+| `pipeline.profiles`, `profile_mode`, `profile_seed` | 등록한 [언어·분량·추론 강도](profiles.md) 중 샘플당 한 프로필을 배정 |
 | `pipeline.failure_limit` | 기본 20. 연속으로 처리 오류가 난 작업 수가 이 값에 도달하면 새 작업을 시작하지 않음 |
 | `pipeline.tolerance` | 숫자 정답의 절대 오차 한도. 기본 0. 단위는 일치해야 함 |
-| `pipeline.sft` | `false`로 설정하면 캡션만 생성 |
-| `pipeline.captions` | `short`, `dense`, `comparative` 중 필요한 종류 선택. `[]`이면 SFT만 생성 |
+| `pipeline.sft` | 기본 `true`로 SFT만 생성. 캡션용은 `false` |
+| `pipeline.captions` | SFT는 `[]`. 캡션은 기본 `["dense", "comparative"]`. [캡션 종류 결정 방식](data.md#한-행에서-생성할-작업) |
 | `pipeline.prompt_dir`, `pipeline.image_root` | TOML 파일을 기준으로 해석. 미지정 시 내장 프롬프트와 입력 JSONL의 부모 폴더 사용 |
+
+기존 설정에서 `candidates`는 1, `blind_retry`는 `false`만 허용한다. 두 키 모두 생략할 수 있다. 이전 혼합 데이터셋을 옮길 때는 [이전 절차](datasets.md#기존-설정-이전하기)를 따른다.
 
 ### 모델과 노드 설정
 
 `[teacher]`는 생성, `[judge]`는 검수의 기본값이다. 한 단계만 변경하려면 TOML에 아래와 같은 표를 추가한다. `solve`, `caption`, `judge_solution`, `judge_caption`, `judge_conditions` 중 필요한 단계만 지정한다.
 
 ```toml
-[pipeline.node_models.caption]
-model = "caption-vlm"
+[pipeline.node_models.solve]
+model = "math-vlm"
 temperature = 0.3
 max_tokens = 2048
 ```
@@ -65,18 +65,19 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
   --workers 10 --output runs/train-01
 ```
 
-`--limit`은 비어 있지 않은 입력 행 수를 제한한다. 이미지 두 장에 SFT와 모든 캡션 유형을 적용하면 한 행에서 풀이 1개, 개별 캡션 4개, 비교 캡션 1개가 나올 수 있다. 같은 이미지의 개별 캡션은 유형, 조건과 프로필까지 같을 때 중복 제거한다.
+`--limit`은 비어 있지 않은 입력 행 수를 제한한다. **중복 제거 후 샘플 한 건당 작업 한 건**을 등록한다. 예를 들어 이미지 두 장을 사용하는 서로 다른 문제 30개를 검증하면 `rows`는 30, `jobs`는 `{"sft": 30}`이다. 프로필 개수와 롤아웃 횟수는 작업 수에 영향을 주지 않는다.
 
 작업 하나는 SFT 한 문제 또는 캡션 한 건이다. `--workers 10`은 **한 실행에서 생성·검수를 합쳐 최대 10개 작업**을 처리한다. 작업별로 한 번에 모델 요청 하나를 보내며, 워커가 비면 다음 작업을 배정한다. 결과는 완료 시각과 무관하게 입력 순서대로 기록한다.
 
-기본 경로에서 통신 재시도를 제외한 작업별 모델 호출 상한은 다음과 같다. [롤아웃 구간](rollouts.md#실행과-비용)을 둔 경로는 구간 밖 모델 수에 각 구간의 `반복 횟수 × (구간 안 모델 수 + Judge 루브릭 수)`를 더한다.
+아래는 백엔드 내부 재시도를 제외한 기본 경로의 샘플당 모델 호출 상한이다. [롤아웃 구간](rollouts.md#실행과-비용)이 있으면 구간 밖의 모델 호출 노드 수에 각 구간의 `반복 횟수 × (구간 안의 모델 호출 노드 수 + Judge 루브릭 수)`를 더한다.
 
 | 작업 | 최대 호출 수 |
 |---|---:|
-| 풀이 | `2 × candidates` |
-| `blind` 캡션, 프로필 없음 | 2 |
-| `blind` 캡션, 프로필 적용 | `2 × candidates` |
-| `reference` 캡션, 조건 검수 포함 | `3 × candidates` |
+| 풀이 | 2 |
+| `blind` 캡션 | 2 |
+| `reference` 캡션, 조건 검수 포함 | 3 |
+
+프로필 검사는 로컬에서 수행한다. 반려된 샘플은 추가 생성 없이 종료한다. HTTP 백엔드의 `retries`는 전송 오류나 구조화 응답 오류가 발생한 요청에만 적용한다. 백엔드의 재시도도 끄려면 생성·검수 서버 양쪽에 `retries = 0`을 지정한다.
 
 ## 중단과 재개
 
@@ -87,6 +88,7 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
 
 - 작업이 끝날 때마다 `state.sqlite3`에 커밋한다. 첫 Ctrl+C에서는 추가 작업을 멈추고 이미 시작한 요청이 끝나기를 기다린다. 긴 타임아웃이나 재시도가 있으면 종료에 시간이 걸릴 수 있다.
 - `--resume`은 `pending`과 `failed`만 **작업 시작부터** 재처리한다. 검수 중 실패한 후보도 다시 생성될 수 있다. `accepted`와 `rejected`는 다시 호출하지 않는다. JSONL은 체크포인트에서 다시 만들므로 결과가 누적 중복되지 않는다.
+- 이전 버전의 캡션 체크포인트는 이미지별로 작업을 나눴을 수 있어 새 실행에서 재사용할 수 없다. 기존 기록은 조회용으로 보관하고 새 실행 이름을 지정한다. 혼합 데이터셋은 [종류별로 분리](datasets.md#기존-설정-이전하기)한다.
 - 입력 순서·원본 이미지·제한 범위·프롬프트·모델·생성 조건이 바뀌면 다른 폴더를 사용한다. 같은 실행에서는 작업자 수, 연속 실패 한도, 타임아웃, 재시도 수, 키 환경 변수 이름을 조정할 수 있다.
 - 출력 폴더마다 동시에 한 프로세스만 쓴다. 실행 중에는 SQLite가 최신 상태다. JSONL과 통계는 종료 또는 정상적인 중단 처리 중에 내보낸다. 준비 단계에서 강제 종료돼 체크포인트가 없으면 새 폴더로 시작한다.
 

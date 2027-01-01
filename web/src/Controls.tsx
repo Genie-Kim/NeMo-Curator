@@ -14,6 +14,7 @@ import {
 import { type Recipe } from './editor-api'
 import { WorkflowSummary } from './WorkflowSummary'
 import { RolloutSummary } from './Rollouts'
+import { costHint } from './rollout'
 import { Dialog, Notice, Select } from './ui'
 
 export type Action = { type: 'start' | 'stop' | 'resume'; dataset?: string; run?: Run }
@@ -141,6 +142,7 @@ export function Controls({
                 reference={ds.config.pipeline.conditioning === 'reference'}
               />
               <RolloutSummary ranges={config?.pipeline.rollouts} />
+              {!resume && graph && <small>{costHint(graph, config?.pipeline.rollouts)}</small>}
               {resume ? (
                 <Notice>
                   대기 및 실패 작업만 다시 실행합니다. 원래 실행의 입력과 프롬프트 설정이 일치해야
@@ -197,8 +199,14 @@ export function Controls({
                   </label>
                   <label>
                     출력 프로필
-                    <Select key={version} name="profile">
-                      <option value="">설정 기본값</option>
+                    <Select
+                      key={version}
+                      name="profile"
+                      disabled={!config?.pipeline.profiles?.length}
+                    >
+                      <option value="">
+                        {config?.pipeline.profiles?.length ? '샘플별 자동 선택' : '사용 안 함'}
+                      </option>
                       {config?.pipeline.profiles?.map((p) => (
                         <option key={p.name}>{p.name}</option>
                       ))}

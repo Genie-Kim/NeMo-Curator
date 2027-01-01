@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from collections.abc import Iterator
 from hashlib import sha256
 from pathlib import Path
 
@@ -15,41 +14,6 @@ from .media import identify
 
 def digest(value: object) -> str:
     return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-
-
-def _base_jobs(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
-    conditioned = settings.conditioning == "reference"
-    if not conditioned:
-        sample = sample.model_copy(update={"hints": [], "caption_conditions": []})
-    enabled = {node.op for node in settings.workflow.nodes} if settings.workflow else None
-    if settings.sft and sample.question is not None and (enabled is None or "solve" in enabled):
-        yield Job(kind="sft", sample=sample, image_ids=ids)
-    if enabled is not None and "caption" not in enabled:
-        return
-    if conditioned and not sample.caption_conditions:
-        return
-    for kind in settings.captions:
-        if kind == "comparative":
-            if len(ids) == 2 and (
-                sample.compare if sample.compare is not None else sample.requires_both
-            ):
-                yield Job(kind=kind, sample=sample, image_ids=ids)
-        else:
-            for index, (ref, image_id) in enumerate(zip(sample.images, ids, strict=True), 1):
-                conditions = [
-                    item.model_copy(update={"image_index": 1})
-                    for item in sample.caption_conditions
-                    if item.image_index == index
-                ]
-                if conditioned and not conditions:
-                    continue
-                single = Sample(
-                    sample_id=sample.sample_id,
-                    images=[ref],
-                    split=sample.split,
-                    caption_conditions=conditions,
-                )
-                yield Job(kind=kind, sample=single, image_ids=[image_id])
 
 
 def _check_split(db: sqlite3.Connection, key: str, split: str) -> None:
@@ -71,20 +35,59 @@ def _identity(job: Job) -> list:
     return identity
 
 
-def jobs_for_sample(sample: Sample, ids: list[str], settings: PipelineSettings) -> Iterator[Job]:
-    """Expand public task choices and select profiles identically for trials and runs."""
-    for job in _base_jobs(sample, ids, settings):
-        profiles = settings.profiles
-        # Only a bare answer is exported here. Never duplicate it across prose styles.
-        if not profiles or (job.kind == "sft" and sample.answer_only):
-            yield job
-            continue
-        if settings.profile_mode == "sample":
-            # Select on task content, independent of row order, workers and resume.
-            bucket = int(digest([settings.profile_seed, _identity(job)]), 16)
-            profiles = [profiles[bucket % len(profiles)]]
-        for profile in profiles:
-            yield job.model_copy(update={"profile": profile})
+def with_profile(job: Job, settings: PipelineSettings, name: str | None = None) -> Job:
+    """Assign one style from task content, independent of row order, workers and resume."""
+    profiles = settings.profiles
+    if name is not None:
+        profile = next((p for p in profiles if p.name == name), None)
+        if profile is None:
+            raise ValueError("Unknown profile")
+    elif profiles:
+        plain = job.model_copy(update={"profile": None})
+        bucket = int(digest([settings.profile_seed, _identity(plain)]), 16)
+        profile = profiles[bucket % len(profiles)]
+    else:
+        profile = None
+    if job.kind == "sft" and job.sample.answer_only:
+        profile = None
+    return job.model_copy(update={"profile": profile})
+
+
+def job_for_sample(sample: Sample, ids: list[str], settings: PipelineSettings) -> Job:
+    """One complete input, one dataset task, one profile. Never split an image pair."""
+    conditioned = settings.conditioning == "reference"
+    if settings.sft:
+        if sample.question is None:
+            raise ValueError("SFT requires question and gold_answer on every sample")
+        kind = "sft"
+        sample = sample.model_copy(
+            update={
+                "caption_conditions": [],
+                "hints": sample.hints if conditioned else [],
+            }
+        )
+    else:
+        if conditioned and not sample.caption_conditions:
+            raise ValueError("Reference captioning requires caption_conditions on every sample")
+        if len(ids) == 2 and "comparative" in settings.captions and sample.compare is not False:
+            kind = "comparative"
+        else:
+            kind = next((k for k in settings.captions if k != "comparative"), None)
+            if not kind:
+                raise ValueError(
+                    "Comparative captioning requires two images and compare must not be false"
+                )
+        # Do not carry unrelated QA references into a caption checkpoint or preview.
+        sample = Sample(
+            sample_id=sample.sample_id,
+            images=sample.images,
+            split=sample.split,
+            source_id=sample.source_id,
+            compare=sample.compare,
+            requires_both=sample.requires_both,
+            caption_conditions=sample.caption_conditions if conditioned else [],
+        )
+    return with_profile(Job(kind=kind, sample=sample, image_ids=ids), settings)
 
 
 def _insert(db: sqlite3.Connection, job: Job) -> None:
@@ -122,9 +125,10 @@ def prepare(
     resume: bool = False,
 ) -> dict:
     """A fresh plan uses disk-backed uniqueness checks. Resume only rechecks the fingerprint."""
+    # Python callers can mutate nested settings after the original validation.
+    settings = PipelineSettings.model_validate(settings.model_dump())
     fingerprint = sha256()
     rows = 0
-    proposed = 0
     with path.open(encoding="utf-8-sig") as stream:
         for line_no, line in enumerate(stream, 1):
             if not line.strip():
@@ -143,9 +147,7 @@ def prepare(
                         _check_split(db, "image:" + image_id, sample.split)
                     if sample.source_id:
                         _check_split(db, "source:" + sample.source_id, sample.split)
-                    for job in jobs_for_sample(sample, ids, settings):
-                        proposed += 1
-                        _insert(db, job)
+                    _insert(db, job_for_sample(sample, ids, settings))
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"{path}:{line_no} duplicate sample_id") from exc
             except (ValueError, OSError, Image.DecompressionBombError) as exc:
@@ -160,5 +162,5 @@ def prepare(
         "input_sha256": fingerprint.hexdigest(),
         "rows": rows,
         "jobs": counts,
-        "duplicates": proposed - sum(counts.values()) if not resume else None,
+        "duplicates": rows - sum(counts.values()) if not resume else None,
     }

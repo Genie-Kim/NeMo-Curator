@@ -88,7 +88,7 @@ class TemplateError(ValueError):
 class Prompts:
     """Load and validate the whole prompt set before issuing any model requests."""
 
-    _default_language = {"solve": "질문과 같은 언어", "retry_solve": "문제와 같은 언어"}
+    _default_language = {"solve": "질문과 같은 언어"}
     # Allow teacher-only data only in the prompts that explicitly need it.
     _fields = {
         "solve": ({"question"}, {"requires_both", "image_count", "attempt"}),
@@ -111,23 +111,17 @@ class Prompts:
         return cls(
             settings.prompt_dir,
             conditioning=settings.conditioning,
-            blind_retry=settings.blind_retry,
             profiled=bool(settings.profiles),
             templates=templates,
         )
 
     @classmethod
-    def fields(cls, conditioning: Conditioning, blind_retry: bool) -> dict:
+    def fields(cls, conditioning: Conditioning) -> dict:
         """Editable placeholder contract, including the currently dormant profile."""
         reference = conditioning == "reference"
         fields = dict(cls._reference_fields if reference else cls._fields)
-        if blind_retry:
-            if not reference:
-                raise ValueError("blind_retry requires reference conditioning")
-            fields["retry_solve"] = cls._fields["solve"]
-            fields["retry_caption"] = ({"kind"}, {"image_count", "attempt"})
         fields["profile"] = ({"field", "language", "terms", "length", "term_map"}, {"feedback"})
-        for name in fields.keys() & {"solve", "retry_solve", "caption", "retry_caption"}:
+        for name in fields.keys() & {"solve", "caption"}:
             required, optional = fields[name]
             fields[name] = required, optional | {"response_language", "brief"}
         return fields
@@ -137,13 +131,12 @@ class Prompts:
         directory: Path | None = None,
         *,
         conditioning: Conditioning = "blind",
-        blind_retry: bool = False,
         profiled: bool = False,
         templates: dict[str, str] | None = None,
     ):
         reference = conditioning == "reference"
         self.review_schema: type[Review] = StandaloneReview if reference else Review
-        fields = self.fields(conditioning, blind_retry)
+        fields = self.fields(conditioning)
         root = Path(__file__).with_name("prompts")
         directory = directory or root / ("reference" if reference else "v1")
         # Preserve the original language variables for editing and future profiles.
@@ -161,7 +154,7 @@ class Prompts:
             self.source_templates[operation] = text
             if operation == "profile" and not profiled and templates is None:
                 continue
-            if operation in {"solve", "retry_solve", "caption", "retry_caption"}:
+            if operation in {"solve", "caption"}:
                 # Resolve legacy defaults before hashing so old checkpoints still match.
                 text = text.replace("${brief}", "" if profiled else "짧은 ")
                 if not profiled:
@@ -239,7 +232,7 @@ class Prompts:
             values["response_language"] = profile.language_name
             suffix = "\n\n" + self.render_profile(profile, kind, feedback)
         # Teacher-only additions are plain text. Never interpolate them or include them
-        # in a judge request or an independent blind retry.
+        # in a judge request.
         instructions = self.guidance.get(operation, {})
         additions = [instructions.get("*")]
         if profile:

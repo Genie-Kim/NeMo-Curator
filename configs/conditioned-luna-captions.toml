@@ -1,0 +1,18 @@
+# 필수 요소를 확인하고 이미지 한 장 또는 한 쌍에 캡션 한 개를 생성한다.
+[pipeline]
+backend = "codex"
+conditioning = "reference"
+workers = 2
+failure_limit = 2
+sft = false
+captions = ["dense", "comparative"]
+
+[teacher]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180
+
+[judge]
+model = "gpt-6-luna"
+effort = "medium"
+timeout = 180

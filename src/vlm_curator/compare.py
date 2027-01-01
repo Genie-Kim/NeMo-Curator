@@ -6,16 +6,15 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .config import PipelineSettings
 from .pipeline.store import encode
-from .workflow import resolve_workflow
+from .workflow import recorded_workflow
 
 
 def _review_settings(run: dict) -> dict:
     config = run["config"]
     pipeline = config["pipeline"]
     overrides = pipeline.get("node_models", {})
-    graph = resolve_workflow(PipelineSettings.model_validate(pipeline))
+    graph = recorded_workflow(pipeline)
     # Ignore layout and generator prompts. Retain the order of checks and
     # whether a judge scored the final candidate or an earlier draft.
     paths = {

@@ -1,6 +1,8 @@
 # VLM Curator
 
-이미지 1~2장에서 멀티모달 LLM 학습용 텍스트를 생성한다. 이미지와 질문에서 근거를 찾은 풀이와 최종 답은 **SFT**로, 개별 이미지 설명과 두 이미지 비교 캡션은 **사전학습용 JSONL**로 내보낸다. 데이터셋마다 생성·다듬기·검수 노드를 연결하고 파이프라인 전체를 버전별로 관리할 수 있다.
+이미지 1~2장에서 멀티모달 LLM 학습용 텍스트를 생성한다. 데이터셋마다 **SFT 풀이** 또는 **사전학습용 캡션** 중 하나를 선택하고 생성·다듬기·검수 노드를 연결한다.
+
+**원본 샘플 하나에 파이프라인 하나**를 실행한다. 두 장을 한 줄에 넣으면 함께 처리한다. 여러 후보가 필요할 때는 [롤아웃 구간](docs/rollouts.md)만 반복하고 루브릭으로 고른 결과 하나를 뒤로 넘긴다.
 
 [프로젝트 위키](docs/README.md) · [데이터셋 준비](docs/datasets.md) · [대시보드 배포](docs/monitor.md) · [노드 편집과 롤백](docs/editor.md) · [노드 디버깅](docs/editor.md#노드-디버깅) · [개발 가이드](docs/development.md)
 
@@ -36,15 +38,15 @@ uv run vlm-curator validate --input examples/samples.jsonl
 uv run python examples/offline.py --output runs/first-demo
 ```
 
-[원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 고정 응답으로 처리한다. `runs/first-demo/`에서 `sft.jsonl` 2건과 `pretrain.jsonl` 5건을 확인한다. 다시 실행할 때는 새 출력 폴더를 선택한다.
+[원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 고정 응답으로 처리한다. `runs/first-demo/`에서 `sft.jsonl` 2건을 확인한다. 다시 실행할 때는 새 출력 폴더를 선택한다.
 
 ## 내 데이터로 시작하기
 
 ```sh
-uv run vlm-curator dataset init datasets/my-project --kind mixed
+uv run vlm-curator dataset init datasets/my-project --kind sft
 ```
 
-1. `--kind`는 `sft`, `caption`, `mixed` 중 하나를 고른다. [예제 데이터셋 세 종류](datasets/README.md)를 복사해 살펴볼 수도 있다.
+1. `--kind`는 `sft` 또는 `caption`을 고른다. 두 결과가 모두 필요하면 [문서 예제](datasets/README.md)처럼 별도 폴더를 만든다.
 2. `datasets/my-project/pipeline.toml`에서 생성 모델 `teacher`와 검수 모델 `judge`를 지정한다. 인증이 필요하면 `api_key_env`에 환경 변수 **이름**을 적는다.
 3. 이미지는 `data/images/`에, [입력 JSONL](docs/data.md)은 `data/train.jsonl`에 넣는다. 새 데이터셋의 기본 모드는 `reference`다. 정답과 힌트, 캡션 필수 요소를 제공하는 방법은 [조건부 생성](docs/conditioned.md)을 참고한다. 모드 설정을 생략한 단독 CLI 설정은 `blind`를 사용한다.
 4. 아래 검사로 입력과 작업 수를 확인한다. 마지막 명령은 실제 모델을 호출한다. 먼저 한 샘플을 확인하고 전체 생성 시 `--limit`을 빼고 새 실행 이름을 지정한다.
@@ -57,6 +59,8 @@ uv run vlm-curator dataset run datasets/my-project --name pilot --limit 1
 기본 동시 작업 수는 10개다. 실행별 출력은 `datasets/my-project/runs/`에 쌓인다. [중지와 재개](docs/operations.md), [출력 길이와 언어](docs/profiles.md), [프롬프트 자동 최적화](docs/optimizer.md)는 위키에서 확인한다.
 
 ## 실제 생성 예시
+
+아래는 기존 Luna 실험에서 채택한 결과다. 지금은 작업 종류와 프로필을 바꿔 비교할 때 별도 실행으로 관리한다.
 
 | 입력 | 결과 |
 |---|---|

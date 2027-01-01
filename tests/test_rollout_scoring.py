@@ -41,7 +41,7 @@ def job():
 
 def settings(*rubrics, tolerance=0.0, node="solve"):
     spec = dict(input=node, output=node, count=2, rubrics=list(rubrics))
-    return PipelineSettings(tolerance=tolerance, rollouts=[spec])
+    return PipelineSettings(sft=node != "caption", tolerance=tolerance, rollouts=[spec])
 
 
 def _score(backend, job, cfg, *, candidate=None, stop=None, eligible=True, on_judge=None):

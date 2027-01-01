@@ -2,10 +2,9 @@
 [pipeline]
 backend = "codex"
 workers = 2
-candidates = 1
 failure_limit = 2
 sft = false
-captions = ["short", "dense", "comparative"]
+captions = ["dense", "comparative"]
 
 [teacher]
 model = "gpt-6-luna"

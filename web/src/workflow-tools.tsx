@@ -32,7 +32,6 @@ import {
   remove,
   stageTitle,
   swap,
-  type Branch,
   type Wire,
 } from './workflow'
 
@@ -40,8 +39,6 @@ export function useGraphEdit(
   graph: Workflow,
   defaults: Workflow | undefined,
   update: ((next: Workflow) => void) | undefined,
-  visible: Branch,
-  reveal: (branch: Branch) => void,
 ) {
   const [past, setPast] = useState<Workflow[]>([])
   const [future, setFuture] = useState<Workflow[]>([])
@@ -118,12 +115,10 @@ export function useGraphEdit(
       <Palette
         graph={graph}
         defaults={defaults}
-        visible={visible}
         wire={palette.wire}
         close={() => show(undefined)}
-        change={(next, branch) => {
+        change={(next) => {
           change(next)
-          if (branch) reveal(branch)
           show(undefined)
         }}
       />
@@ -194,21 +189,17 @@ export function NodeTools({ id, mobile = false }: { id: string; mobile?: boolean
 function Palette({
   graph,
   defaults,
-  visible,
   wire,
   change,
   close,
 }: {
   graph: Workflow
   defaults: Workflow
-  visible: Branch
   wire?: Wire
-  change: (next: Workflow, branch?: Branch) => void
+  change: (next: Workflow) => void
   close: () => void
 }) {
-  const available = branches.filter((id) => has(defaults, id))
-  const branchFor = (id: Branch) => (wire ? path(graph, id).includes(wire.source) : has(graph, id))
-  const [branch, setBranch] = useState((wire ? available.find(branchFor) : visible) || available[0])
+  const branch = branches.find((id) => has(defaults, id))!
   const [after, setAfter] = useState(wire?.source ?? branch)
   const route = path(graph, branch)
   const stock = path(defaults, branch).slice(1)
@@ -219,7 +210,7 @@ function Palette({
       className="palette-item"
       aria-label={title + ' 추가'}
       disabled={full || has(graph, op)}
-      onClick={() => change(insert(graph, op, after), branch)}
+      onClick={() => change(insert(graph, op, after))}
     >
       <span>
         <Icon size={19} />
@@ -231,10 +222,10 @@ function Palette({
       {has(graph, op) ? <small>사용 중</small> : <Plus size={16} />}
     </button>
   )
-  const allowed = !wire || (wire.source !== 'loading' && available.some(branchFor))
+  const allowed = !wire || route.includes(wire.source)
   return (
     <Dialog title={wire ? '연결 편집' : '노드 추가'} close={close} className="graph-palette">
-      {wire ? (
+      {wire && (
         <div className="between wire-header">
           <b>
             {stageTitle(wire.source)} → {stageTitle(wire.target)}
@@ -244,23 +235,6 @@ function Palette({
             연결 끊기
           </button>
         </div>
-      ) : (
-        available.length > 1 && (
-          <div className="switch">
-            {available.map((id) => (
-              <button
-                key={id}
-                className={id === branch ? 'selected' : ''}
-                onClick={() => {
-                  setBranch(id)
-                  setAfter(id)
-                }}
-              >
-                {branchName(id)}
-              </button>
-            ))}
-          </div>
-        )
       )}
       {full && <p className="red">노드는 최대 {maxNodes}개까지 추가할 수 있습니다.</p>}
       {!allowed ? (

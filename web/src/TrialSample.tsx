@@ -94,14 +94,12 @@ export function TrialSample({
   )
   const job = data?.items.find((j) => j.id === id) || data?.items[0]
   const branch = job?.kind === 'sft' ? 'solve' : 'caption'
-  const { candidates, rollouts } = draft.settings.pipeline
+  const { rollouts } = draft.settings.pipeline
   const ranges = forBranch(graph, branch, rollouts)
-  const calls = maxCalls(path(graph, branch), candidates, ranges)
+  const calls = maxCalls(path(graph, branch), ranges)
   const model =
     draft.settings.pipeline.node_models?.[job?.kind === 'sft' ? 'solve' : 'caption'] ||
     draft.settings.teacher
-  const selected =
-    profile || profiles.find((p) => p.name === job?.profile)?.name || profiles[0]?.name || null
   useEffect(() => {
     const timer = setTimeout(() => setQ(query), 240)
     return () => clearTimeout(timer)
@@ -212,7 +210,8 @@ export function TrialSample({
               {!!profiles.length && (
                 <label>
                   초안 프로필
-                  <Select value={selected || ''} onChange={(e) => setProfile(e.target.value)}>
+                  <Select value={profile} onChange={(e) => setProfile(e.target.value)}>
+                    <option value="">샘플별 자동 선택</option>
                     {profiles.map((p, i) => (
                       <option value={p.name} key={i}>
                         {p.name}
@@ -274,7 +273,7 @@ export function TrialSample({
                 run: run || null,
                 job_id: job.id,
                 sample_id: job.sample_id,
-                profile: selected,
+                profile: profile || null,
                 baseline: comparable && !existing && baseline,
               },
               job,

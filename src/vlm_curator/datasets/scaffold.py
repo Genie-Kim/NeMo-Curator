@@ -25,6 +25,9 @@ private*.toml
 
 README = """# 데이터셋 작업 공간
 
+이 작업 공간에서는 SFT 또는 캡션 중 하나를 생성합니다. 샘플별로 이미지 1~2장을
+함께 처리하고, 루브릭을 지정한 롤아웃 구간만 반복합니다.
+
 1. `pipeline.toml`에서 모델 이름과 서버 주소를 확인합니다. 인증이 필요하면
    `api_key_env`에 키가 저장된 환경 변수 이름을 적습니다.
 2. 원본 이미지는 `data/images/`에 두고 `data/train.jsonl`, `data/dev.jsonl`,
@@ -45,9 +48,7 @@ README = """# 데이터셋 작업 공간
 
 def default_config() -> Config:
     return Config(
-        pipeline=PipelineSettings(
-            conditioning="reference", workers=10, captions=["dense", "comparative"]
-        ),
+        pipeline=PipelineSettings(conditioning="reference", workers=10),
         teacher=Endpoint(
             base_url="http://127.0.0.1:8000/v1",
             model="teacher-vlm",
@@ -60,14 +61,14 @@ def default_config() -> Config:
 
 
 def scope(settings: PipelineSettings, kind: str) -> None:
-    if settings.workflow is not None and kind != "mixed":
+    if settings.workflow is not None:
         settings.workflow = settings.workflow.only("solve" if kind == "sft" else "caption")
     settings.sft = kind != "caption"
     if kind == "sft":
         settings.captions = []
     elif not settings.captions:
         settings.captions = ["dense", "comparative"]
-    if settings.rollouts and kind != "mixed":
+    if settings.rollouts:
         # Each range has already been validated as belonging to a single path.
         active = {node.id for node in resolve_workflow(settings).nodes}
         settings.rollouts = [r for r in settings.rollouts if r.input in active]
@@ -86,6 +87,9 @@ def pipeline_toml(config: Config) -> str:
     """Rebase paths and preserve profiles, discarding unrelated source comments."""
     data = config.model_dump(mode="json", exclude_none=True)
     pipeline = data["pipeline"]
+    # Obsolete whole-path regeneration controls are only accepted at their inert values.
+    for key in ("candidates", "blind_retry"):
+        pipeline.pop(key)
     pipeline.update(image_root="data", prompt_dir="prompts/base")
     if not pipeline["node_models"]:
         pipeline.pop("node_models")

@@ -1,0 +1,1 @@
+{"sample_id": "three-shapes", "images": ["shapes.png"], "caption_conditions": [{"image_index": 1, "fact": "빨간 원이 그림 왼쪽에 있다.", "bbox": [0.125, 0.3, 0.375, 0.7]}, {"image_index": 1, "fact": "오른쪽 위에는 꼭짓점이 위로 향한 노란 삼각형이 있다.", "bbox": [0.6, 0.1, 0.85, 0.42]}, {"image_index": 1, "fact": "파란 정사각형이 노란 삼각형 바로 아래에 있다.", "bbox": [0.6, 0.5, 0.85, 0.9]}]}

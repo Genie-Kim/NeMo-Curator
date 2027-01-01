@@ -19,7 +19,7 @@ from ..pipeline import runner
 from ..pipeline.debug import DebugPlan
 from ..pipeline.export import preview_text
 from ..pipeline.inference import Generator, Reporter
-from ..pipeline.manifest import jobs_for_sample
+from ..pipeline.manifest import job_for_sample, with_profile
 from ..pipeline.media import identify
 from ..recipe import Prompts
 from . import queries, recipes
@@ -49,10 +49,7 @@ def _train(
     ds: Dataset, q: str = "", kind: str = "", job_id: int | None = None
 ) -> Iterator[tuple[int, Job]]:
     config, _ = Registry(ds).load()
-    # The draft can restore a branch omitted from the currently active graph.
-    # Expand all dataset-supported tasks for selection, then validate against
-    # the actual draft before performing inference.
-    settings = config.pipeline.model_copy(update={"workflow": None})
+    settings = config.pipeline
     # Include the line number modulo 4096 in a JS-safe ID. A thumbnail lookup can
     # skip decoding images for all but one row out of each 4096 in a large file.
     start = (job_id - 1) % _STRIDE if job_id is not None else 0
@@ -65,12 +62,12 @@ def _train(
             if q.casefold() not in sample.sample_id.casefold():
                 continue
             ids = [identify(ds.data, ref)[0] for ref in sample.images]
-            for job in jobs_for_sample(sample, ids, settings):
-                if kind and job.kind != kind and not (kind == "caption" and job.kind != "sft"):
-                    continue
-                payload = f"{line_no}:{job.model_dump_json()}".encode()
-                key = blake2b(payload, key=_KEY, digest_size=5).digest()
-                yield int.from_bytes(key) * _STRIDE + line_no % _STRIDE + 1, job
+            job = job_for_sample(sample, ids, settings)
+            if kind and job.kind != kind and not (kind == "caption" and job.kind != "sft"):
+                continue
+            payload = f"{line_no}:{job.model_dump_json()}".encode()
+            key = blake2b(payload, key=_KEY, digest_size=5).digest()
+            yield int.from_bytes(key) * _STRIDE + line_no % _STRIDE + 1, job
 
 
 def _select_train(ds: Dataset, job_id: int, sample_id: str = "") -> Job:
@@ -206,15 +203,7 @@ def variant(job: Job, config: Config, name: str | None) -> Job:
         and not job.sample.caption_conditions
     ):
         raise ValueError("The original job lacks caption conditions")
-    profiles = {p.name: p for p in settings.profiles}
-    if name is not None and name not in profiles:
-        raise ValueError("Unknown profile")
-    profile = profiles.get(name or (job.profile.name if job.profile else ""))
-    if job.kind == "sft" and job.sample.answer_only:
-        profile = None
-    elif not profile and settings.profiles:
-        profile = settings.profiles[0]
-    return job.model_copy(update={"profile": profile})
+    return with_profile(job, settings, name)
 
 
 def compare(

@@ -28,7 +28,7 @@ function Stats({ run: r, dataset }: { run: Run; dataset: string }) {
   return (
     <div className="stats panel">
       <div>
-        <span>작업 진행률</span>
+        <span>{r.total > r.rows ? '작업' : '샘플'} 진행률</span>
         <Progress run={r} />
       </div>
       {(
@@ -85,7 +85,7 @@ export function Workspace({
   const canResume = r && !current && !!(r.counts.pending + r.counts.failed)
   const url = r ? runUrl(ds.name, r.name) : ''
   const period = busy(r) ? 1500 : 0
-  const controls = action && (
+  const controls = action && ds.kind !== 'mixed' && (
     <div className="actions">
       {!!ds.runs.length && (
         <Select
@@ -151,10 +151,18 @@ export function Workspace({
           </div>
           <div className="metadata">
             <span>{kindName(ds.kind)}</span>
-            <i />
-            <span>프롬프트 {r?.version || ds.active}</span>
-            <i />
-            <span>워커 {r?.workers || ds.config?.pipeline.workers || 0}개</span>
+            {(r?.version || ds.active) && (
+              <>
+                <i />
+                <span>프롬프트 {r?.version || ds.active}</span>
+              </>
+            )}
+            {(r || ds.config) && (
+              <>
+                <i />
+                <span>워커 {r?.workers || ds.config?.pipeline.workers || 0}개</span>
+              </>
+            )}
             {!!r?.rows && (
               <>
                 <i />
@@ -169,22 +177,29 @@ export function Workspace({
             )}
           </div>
         </div>
-        {controls || (
-          <Select
-            value={r?.name}
-            aria-label="실행 선택"
-            onChange={(e) => {
-              location.hash = pageUrl(ds.name, e.target.value, tab)
-            }}
-          >
-            {ds.runs.map((a) => (
-              <option key={a.name}>{a.name}</option>
-            ))}
-          </Select>
-        )}
+        {controls ||
+          (!!ds.runs.length && (
+            <Select
+              value={r?.name}
+              aria-label="실행 선택"
+              onChange={(e) => {
+                location.hash = pageUrl(ds.name, e.target.value, tab)
+              }}
+            >
+              {ds.runs.map((a) => (
+                <option key={a.name}>{a.name}</option>
+              ))}
+            </Select>
+          ))}
       </div>
       {(error || ds.error || r?.error) && <Notice error>{error || ds.error || r?.error}</Notice>}
-      {ds.error && action && !ds.config && (
+      {ds.kind === 'mixed' && (
+        <Notice>
+          이전 혼합 데이터셋은 조회 전용입니다. 새로 생성할 때는 SFT와 캡션을 별도 데이터셋으로
+          만드세요.
+        </Notice>
+      )}
+      {ds.error && action && !ds.config && ds.kind !== 'mixed' && (
         <button onClick={() => edit('recover')}>
           <History size={16} />
           이전 버전으로 복구
@@ -224,11 +239,13 @@ export function Workspace({
         <section className="panel">
           <Empty
             title={
-              !cfg
-                ? '설정을 확인하세요'
-                : r
-                  ? '아직 처리할 작업이 없습니다'
-                  : '아직 실행 기록이 없습니다'
+              ds.kind === 'mixed'
+                ? '저장된 실행 기록이 없습니다'
+                : !cfg
+                  ? '설정을 확인하세요'
+                  : r
+                    ? '아직 처리할 작업이 없습니다'
+                    : '아직 실행 기록이 없습니다'
             }
           >
             {!r && cfg && '생성을 시작하면 진행 상황과 결과가 여기에 표시됩니다.'}

@@ -263,13 +263,13 @@ export function RolloutEditor({
   apply: (ranges: Rollout[]) => void
   close: () => void
 }) {
-  const { workflow, candidates, rollouts } = draft.settings.pipeline
+  const { workflow, rollouts } = draft.settings.pipeline
   const graph = workflow!
   const [enabled, toggle] = useState(!!rollouts?.length)
   const [ranges, set] = useState<Rollout[]>(() => (rollouts?.length ? rollouts : [newRange()]))
   const issue = enabled ? workflowError(graph) || rolloutIssue(graph, ranges) : ''
   const form = useId()
-  const estimate = enabled && !issue && costHint(graph, candidates, ranges)
+  const estimate = !issue && !workflowError(graph) && costHint(graph, enabled ? ranges : [])
   const judge = ranges.some((r) => r.rubrics.some((c) => c.kind === 'judge'))
   return (
     <Dialog
@@ -315,8 +315,8 @@ export function RolloutEditor({
             <div className="rollout-budget">
               <b>입력 포트부터 출력 포트까지 같은 입력으로 반복합니다.</b>
               <span>
-                한 노드만 반복하려면 두 포트 모두 같은 노드를 선택하세요. 구간이 있는 경로는 나머지
-                단계를 한 번씩 실행합니다.
+                한 노드만 반복하려면 두 포트 모두 같은 노드를 선택하세요. 구간 밖의 노드는 한 번씩
+                실행합니다.
               </span>
               <span>
                 출력을 0~100점으로 채점해 최소 점수 이상인 가중평균 최고점 한 건만 다음 단계에
@@ -353,8 +353,9 @@ export function RolloutEditor({
           </>
         ) : (
           <p className="muted">
-            반복할 구간을 최대 두 개까지 지정하고 구간별로 후보를 채점할 수 있습니다. 각 구간은
-            하나의 입력 포트와 하나의 출력 포트를 사용합니다.
+            기본적으로 샘플마다 파이프라인을 한 번 실행합니다. 반복할 구간을 최대 두 개까지 지정하고
+            구간별로 후보를 채점할 수 있습니다. 각 구간은 하나의 입력 포트와 하나의 출력 포트를
+            사용합니다.
           </p>
         )}
       </form>

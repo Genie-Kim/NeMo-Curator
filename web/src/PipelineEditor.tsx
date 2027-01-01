@@ -28,17 +28,13 @@ function changes(base: Recipe, draft: Draft) {
     now = draft.settings
   const different = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b)
   for (const [k, v] of Object.entries(draft.templates)) {
-    if (base.templates[k] !== v) changed.add(k.replace(/^retry_/, ''))
+    if (base.templates[k] !== v) changed.add(k)
   }
   if (
     before.pipeline.workers !== now.pipeline.workers ||
     before.pipeline.profile_mode !== now.pipeline.profile_mode
   )
     changed.add('loading')
-  if (before.pipeline.candidates !== now.pipeline.candidates) {
-    changed.add('check-caption')
-    changed.add('check-solve')
-  }
   if (before.pipeline.tolerance !== now.pipeline.tolerance) changed.add('check-solve')
   if (different(before.pipeline.rollouts ?? [], now.pipeline.rollouts ?? []))
     changed.add('exporting')
@@ -143,8 +139,8 @@ function Editing({
   // Freeze the graph's task selection across monitor refreshes. Only use the
   // draft's overrides when switching from one saved version to another.
   const [tasks] = useState(() => {
-    const { backend, conditioning, blind_retry, sft, captions } = dataset.config!.pipeline
-    return { backend, conditioning, blind_retry, sft, captions }
+    const { backend, conditioning, sft, captions } = dataset.config!.pipeline
+    return { backend, conditioning, sft, captions }
   })
   const config = useMemo(
     () => ({

@@ -31,7 +31,7 @@ uv run vlm-curator prompts --output prompts/v2
 모드와 설정에 맞게 두 복사 명령에 같은 옵션을 추가한다.
 
 - [조건부 생성](conditioned.md)은 `--conditioning reference`로 캡션 조건 검수를 포함한 템플릿 5개를 복사한다.
-- `blind_retry = true`이면 `--conditioning reference --blind-retry`로 재시도용 `retry_solve.txt`와 `retry_caption.txt`도 포함한다. 두 템플릿에서 정답·힌트·주석과 이전 응답을 참조할 수 없다. [재시도 평가](natural.md)에서 추가 채택 수를 확인한다.
+- 후보를 여러 개 만들 때는 생성 노드를 포함하는 [롤아웃 구간](rollouts.md)을 지정한다. 반복마다 같은 입력과 프롬프트를 사용한다.
 - [출력 프로필](profiles.md)을 적용하면 `--profiles`로 응답 언어 변수와 생성·검수 공통 `profile.txt`를 함께 복사한다. 공통 템플릿을 변경하면 검수 기준도 바뀐다.
 
 ## 2. 한 가지 가설 검증
@@ -48,7 +48,7 @@ uv run vlm-curator validate --input examples/samples.jsonl --prompt-dir prompts/
 
 ## 3. 같은 표본에 두 버전 실행
 
-[모델 서버 설정](operations.md)을 마친 뒤 `configs/private.toml`을 사용한다. 두 번 모두 실제 모델에 요청한다. 예제는 동작 확인용이다. 품질 실험에서는 한 장, 두 장 필수, OCR 등 주요 유형을 담은 별도 검증 파일로 두 명령의 입력을 함께 바꾼다. 풀이만 실험할 때는 두 실행 모두 `[pipeline]`에서 `captions = []`로 설정하면 비용을 줄일 수 있다.
+[모델 서버 설정](operations.md)을 마친 뒤 `configs/private.toml`을 사용한다. 두 번 모두 실제 모델에 요청한다. 예제는 동작 확인용이다. 품질 실험에서는 한 장, 두 장 필수, OCR 등 주요 유형을 담은 별도 검증 파일로 두 명령의 입력을 함께 바꾼다. 이 실험의 두 실행에는 모두 `[pipeline]`의 `sft = true`와 `captions = []`를 사용한다.
 
 ```sh
 uv run vlm-curator run --config configs/private.toml --input examples/samples.jsonl --limit 100 \
@@ -67,9 +67,9 @@ uv run vlm-curator compare runs/v1 runs/v2 --changes runs/v1-v2.jsonl
 
 첫 두 경로는 각각 기준 실행과 비교 실행의 폴더다. 데이터셋에서 작업했다면 `datasets/geometry/runs/pilot`과 같은 **실행 경로**를 쓴다. `--changes`에는 새 파일 경로를 지정한다. 비교 자체는 모델을 호출하지 않는다.
 
-양쪽 입력 행과 이미지, 생성 작업 수·순서, 프로필 이름이 일치해야 한다. `blind`와 `reference` 사이에는 조건이 빠진 이미지의 캡션이 생략될 수 있다. 검수 기준도 달라지므로 프롬프트 자체의 효과를 측정할 때는 같은 모드를 유지한다.
+양쪽 입력 행과 이미지, 생성 작업 수·순서, 프로필 이름이 일치해야 한다. `reference` 캡션의 경우 모든 행에 캡션 조건이 있어야 한다. 검수 기준도 달라지므로 프롬프트 자체의 효과를 측정할 때는 같은 모드를 유지한다.
 
 1. 이 예제에서는 `changed_prompts`에 `solve`만 있고 `config_changed`와 `judge_changed`가 모두 `false`여야 한다. `judge_changed`는 검수 템플릿, Judge 기본값, 검수 노드별 설정과 검수에 쓰는 프로필을 비교한다. `by_kind.sft`의 `incomplete` 작업은 집계에서 제외되므로 실패 원인을 확인하고 복구한다.
-2. `paired`는 양쪽 모두 처리가 끝난 작업 수다. `gained`와 `lost`는 각각 새로 채택된 수와 새로 탈락한 수다. `baseline_first_pass`와 `variant_first_pass`로 첫 후보 채택 수를, 각 `*_attempts`로 전체 후보 시도 수를 비교한다.
+2. `paired`는 양쪽 모두 처리가 끝난 작업 수다. `gained`와 `lost`는 각각 새로 채택된 수와 새로 탈락한 수다. `baseline_first_pass`와 `variant_first_pass`는 첫 시도 채택 수다. `*_attempts`는 샘플 처리 시도 수를 센다. 구간별 반복 횟수는 각 실행의 `summary.json`에서 `rollouts`를 확인한다.
 3. `runs/v1-v2.jsonl`에는 시도 기록이 달라진 쌍이 담긴다. 양쪽 모두 통과한 사례도 원본과 대조한다. 예를 들어 3개와 5개를 4개와 6개로 읽으면 차이는 여전히 2개다. 이런 사례를 포함해 **검수한 채택본 중 근거가 틀린 비율**을 유형별로 기록한다. 전체 기록은 각 실행의 `audit.jsonl`에서 확인할 수 있다.
 4. 채택률이 올라가도 근거 오류가 늘었다면 새 버전 도입을 보류한다. 생성 결과가 매번 달라질 수 있으므로 차이가 작으면 반복 실행하거나 별도 표본으로 재확인한다. 검수 프롬프트를 조정할 때는 사람이 판정한 표본과 대조해 잘못 채택한 사례와 잘못 탈락시킨 사례를 각각 센다.

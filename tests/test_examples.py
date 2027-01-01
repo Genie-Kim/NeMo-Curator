@@ -37,7 +37,7 @@ def test_example_end_to_end_via_http_cli(monkeypatch, tmp_path, capsys):
     rows = [json.loads(line) for line in (baseline / "sft.jsonl").read_text().splitlines()]
     assert [row["sample_id"] for row in rows] == ["pair-01", "single-01"]
     assert rows[1]["messages"][-1]["content"] == "3개"
-    assert len((baseline / "pretrain.jsonl").read_text().splitlines()) == 5
+    assert not (baseline / "pretrain.jsonl").read_bytes()
 
 
 def test_wiki_links():
@@ -110,8 +110,8 @@ def test_demo_workspaces_are_isolated_and_reproducible(tmp_path):
     for name, task, cap in (
         ("diagram-sft", "solve", 9),
         ("image-caption", "caption", 13),
-        ("document-mixed", "solve", 9),
-        ("document-mixed", "caption", 13),
+        ("document-sft", "solve", 9),
+        ("document-caption", "caption", 13),
     ):
         ds = Dataset(tmp_path / name)
         assert ds.check_splits() == {"train": 1, "dev": 1, "holdout": 1}
@@ -121,4 +121,4 @@ def test_demo_workspaces_are_isolated_and_reproducible(tmp_path):
     marker.write_text("local edit")
     build(tmp_path)
     assert marker.read_text() == "local edit"
-    assert "local edit" not in (tmp_path / "document-mixed/prompts/base/solve.txt").read_text()
+    assert "local edit" not in (tmp_path / "document-sft/prompts/base/solve.txt").read_text()

@@ -23,11 +23,11 @@ from vlm_curator.recipe import Prompts
 FIXTURES = Path(__file__).resolve().parents[1] / "natural"
 WORKSPACES = {
     # Each subset reuses questions, annotations and local images from samples.jsonl.
-    "멀티모달-QA": ("mixed", ("",)),
+    "멀티모달-QA": ("sft", ("",)),
     "수학23-SFT": ("sft", ("d-", "x-", "t-")),
     "이미지-캡션": ("caption", ("",)),
-    "문서-OCR": ("mixed", ("t-",)),
-    "두-이미지-비교": ("mixed", ("x-", "p-support")),
+    "문서-OCR": ("sft", ("t-",)),
+    "두-이미지-비교": ("caption", ("x-", "p-support")),
 }
 
 
@@ -62,12 +62,13 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
             time.sleep(delay * (0.7 + 0.8 * sha256(payload).digest()[0] / 255))
         if fail_label and op == "solve" and row["sample"]["sample_id"] == "t-label":
             return 503, {}
-        attempts = row["attempts"]
+        # Replay only the original generation. Old fixtures may contain retries.
+        record = row["attempts"][0]
         if op in ("solve", "caption"):
-            first = "<reference>" in prompt or "<conditions>" in prompt
-            reply = attempts[0 if first else -1]["candidate"]
+            reply = record["candidate"]
         else:
-            record = next(a for a in attempts if a["candidate"] == candidate)
+            if record["candidate"] != candidate:
+                return 422, {"error": "No matching demo candidate"}
             # Offline replay cannot invent a rewrite or a missing review. Reuse the
             # candidate and reject conservatively if reordered checks lack a fixture.
             if op.startswith("rewrite-"):
@@ -84,7 +85,7 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
                     reason="No demo review",
                 )
         return 200, {"choices": [{"message": {"content": json.dumps(reply)}}]}
-    except (ValueError, LookupError, TypeError, AttributeError, StopIteration):
+    except (ValueError, LookupError, TypeError, AttributeError):
         return 422, {"error": "No matching demo fixture"}
 
 
@@ -126,8 +127,6 @@ def prepare(root: Path, port: int) -> None:
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     config = scaffold.default_config()
     config.pipeline.workers = 3
-    config.pipeline.blind_retry = True
-    config.pipeline.candidates = 2
     for role in ("teacher", "judge"):
         endpoint = getattr(config, role)
         endpoint.base_url = f"http://127.0.0.1:{port}/v1"
@@ -144,7 +143,18 @@ def prepare(root: Path, port: int) -> None:
                 for line in lines:
                     sample = json.loads(line)
                     if sample["sample_id"].startswith(prefixes):
-                        stream.write(line + "\n")
+                        if kind == "sft":
+                            sample.pop("caption_conditions", None)
+                        else:
+                            for key in (
+                                "question",
+                                "gold_answer",
+                                "hints",
+                                "answer_aliases",
+                                "answer_only",
+                            ):
+                                sample.pop(key, None)
+                        stream.write(json.dumps(sample, ensure_ascii=False) + "\n")
                         for ref in sample["images"]:
                             shutil.copyfile(FIXTURES / ref, ds.data / ref)
     marker.write_text(str(port), encoding="utf-8")

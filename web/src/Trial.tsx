@@ -99,7 +99,7 @@ function Candidate({
           {entry.error && <Notice error>{entry.error}</Notice>}
           <p className="trial-text">{entry.text || '생성된 문장이 없습니다.'}</p>
           <div className="between">
-            <b>검수 · {entry.attempts.length}회 시도</b>
+            <b>검수 내역{entry.attempts.length > 1 && ' · ' + entry.attempts.length + '회 시도'}</b>
             {entry.text && <CopyText text={entry.text} />}
           </div>
           {entry.attempts.map((a) => {

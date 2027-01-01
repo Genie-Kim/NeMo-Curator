@@ -88,7 +88,7 @@ def test_rollout_settings_reject_invalid_rules(fields):
         [("solve", "check-solve"), ("check-solve", "judge_solution")],
         [("check-solve", "check-solve"), ("solve", "judge_solution")],
         [("solve", "solve"), ("solve", "solve")],
-        [("solve", "solve"), ("judge_solution", "judge_solution"), ("caption", "caption")],
+        [("solve", "solve"), ("judge_solution", "judge_solution"), ("check-solve", "check-solve")],
     ],
 )
 def test_invalid_inclusive_segments(spans):
@@ -97,7 +97,7 @@ def test_invalid_inclusive_segments(spans):
 
 
 def test_two_disjoint_segments_follow_connections_not_list_or_screen_order(tmp_path):
-    ds = create(tmp_path / "mixed")
+    ds = create(tmp_path / "sft")
     edit = _draft(ds)
     pipeline = edit.settings["pipeline"]
     graph = default_workflow(ds.config().pipeline).only("solve")
@@ -119,33 +119,33 @@ def test_two_disjoint_segments_follow_connections_not_list_or_screen_order(tmp_p
     assert "PRIVATE" not in str(error.value)
 
 
-def test_rubrics_depend_on_the_selected_output_and_its_branch(tmp_path):
-    ds = create(tmp_path / "mixed")
+@pytest.mark.parametrize("kind, task", [("sft", "solve"), ("caption", "caption")])
+def test_rubrics_depend_on_the_selected_output_and_dataset_task(tmp_path, kind, task):
+    ds = create(tmp_path / kind, kind=kind)
     edit = _draft(ds)
     graph = default_workflow(ds.config().pipeline).model_dump(mode="json")
-    for i, task in enumerate(("solve", "caption"), 1):
-        node = f"rewrite-{i}"
-        graph["nodes"].append(dict(id=node, op="rewrite", prompt="Clarify.", x=0, y=0))
-        edge = next(e for e in graph["edges"] if e["source"] == task)
-        graph["edges"].append(dict(source=node, target=edge["target"]))
-        edge["target"] = node
+    node = "rewrite-1"
+    graph["nodes"].append(dict(id=node, op="rewrite", prompt="Clarify.", x=0, y=0))
+    edge = next(e for e in graph["edges"] if e["source"] == task)
+    graph["edges"].append(dict(source=node, target=edge["target"]))
+    edge["target"] = node
     settings = edit.settings["pipeline"]
     settings["workflow"] = graph
-    options = _settings()
+    options = _settings() | {"input": task, "output": node}
     settings["rollouts"] = [options]
-    options["output"] = "rewrite-1"
-    validated(ds, edit)
-    options.update(input="caption", output="rewrite-2")
-    with pytest.raises(ConflictError, match="정답"):
+    if kind == "caption":
+        with pytest.raises(ConflictError, match="정답"):
+            validated(ds, edit)
+    else:
         validated(ds, edit)
     options["rubrics"].pop(0)
     validated(ds, edit)
-    options["output"] = "judge_caption"
+    options["output"] = "judge_caption" if kind == "caption" else "judge_solution"
     with pytest.raises(ConflictError, match="길이"):
         validated(ds, edit)
     options["rubrics"].pop()
     validated(ds, edit)
-    options.update(input="solve", output="check-solve", rubrics=[dict(kind="answer")])
+    options.update(output=f"check-{task}", rubrics=[dict(kind="answer")])
     with pytest.raises(ConflictError, match="정답"):
         validated(ds, edit)
 
@@ -162,17 +162,17 @@ count = 64
 kind = "answer"
 
 [[pipeline.rollouts]]
-input = "caption"
-output = "caption"
+input = "check-solve"
+output = "judge_solution"
 count = 2
-rubrics = [{kind = "length", min_chars = 0}]
+rubrics = [{kind = "judge", prompt = "Verify the decision."}]
 """)
     both = source.config().pipeline.rollouts
-    assert [item.input for item in both] == ["solve", "caption"]
+    assert [item.input for item in both] == ["solve", "check-solve"]
     target = create(tmp_path / "copy", kind="sft", config=source.config_path)
-    assert target.config().pipeline.rollouts == both[:1]
-    mixed = create(tmp_path / "mixed", config=source.config_path)
-    assert mixed.config().pipeline.rollouts == both
+    assert target.config().pipeline.rollouts == both
+    captions = create(tmp_path / "caption", kind="caption", config=source.config_path)
+    assert not captions.config().pipeline.rollouts
 
 
 def test_save_activate_and_restore_snapshot_without_rollouts(tmp_path):

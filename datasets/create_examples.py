@@ -13,7 +13,8 @@ EXAMPLES = ROOT / "examples/natural"
 DATASETS = {
     "diagram-sft": ("sft", ("d-frame", "d-stacks", "d-lever")),
     "image-caption": ("caption", ("p-support", "p-cat", "p-coffee")),
-    "document-mixed": ("mixed", ("x-bakery", "t-chart", "t-receipt")),
+    "document-sft": ("sft", ("x-bakery", "t-chart", "t-receipt")),
+    "document-caption": ("caption", ("x-bakery", "t-chart", "t-receipt")),
 }
 
 

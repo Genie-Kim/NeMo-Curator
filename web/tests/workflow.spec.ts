@@ -104,7 +104,7 @@ test('rewire ports, edit a new node, compare and reopen an immutable graph', asy
   await button(page, '저장').click()
   const versions = page.locator('.version-list')
   const version = versions.locator('article').filter({ hasText: name })
-  await expect(version).toContainText('노드 11개')
+  await expect(version).toContainText('노드 7개')
   const recipe = await (
     await request.get('/api/datasets/멀티모달-QA/recipe?version=' + name)
   ).json()
@@ -118,7 +118,7 @@ test('rewire ports, edit a new node, compare and reopen an immutable graph', asy
   )
   expect(
     recipe.settings.pipeline.workflow.nodes.find((n: { id: string }) => n.id === 'review-1').y,
-  ).toBeLessThan(-110)
+  ).toBeLessThan(0)
   await button(versions.locator('article').filter({ hasText: '기본 파일' }), '불러오기').click()
   await expect(node('rewrite-1')).toHaveCount(0)
   await button(editor, '버전 관리').click()
@@ -146,21 +146,19 @@ test('rewire ports, edit a new node, compare and reopen an immutable graph', asy
   await expect(page.locator('.tick.review-1').first()).toBeVisible()
 })
 
-test('mobile mixed graph can remove a task, restore it and reorder steps without dragging', async ({
+test('mobile single graph requires one generator and supports reordering without dragging', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   const { editor, palette } = await open(page)
   page.on('dialog', (dialog) => dialog.accept())
   await button(editor, '풀이 생성 삭제').click()
-  await button(editor, '샘플 테스트').click()
-  const trial = page.locator('.trial-dialog')
-  await expect(trial.getByLabel('작업 유형')).toHaveValue('caption')
-  await expect(trial.locator('option[value="sft"]')).toHaveCount(0)
-  await button(trial, '닫기').click()
+  await expect(button(editor, '샘플 테스트')).toBeDisabled()
+  await expect(button(editor, '새 버전 저장')).toBeDisabled()
   await button(editor, '노드 추가').click()
-  await button(palette, '풀이 경로').click()
+  await expect(button(palette, '캡션 생성 추가')).toHaveCount(0)
   await button(palette, '풀이 생성 추가').click()
+  await expect(button(editor, '샘플 테스트')).toBeEnabled()
   await button(editor, '노드 추가').click()
   await button(palette, '추가 검수 추가').click()
   await button(editor, '노드 추가').click()
@@ -173,6 +171,22 @@ test('mobile mixed graph can remove a task, restore it and reorder steps without
     '다듬기 1',
     '결과 저장',
   ])
+  await editor.locator('.compact-step:visible').filter({ hasText: '다듬기 1' }).click()
+  const node = page.locator('.edit-node')
+  await button(node, '출력 프로필').click()
+  await button(node, '프로필 추가').click()
+  await button(node, '프로필 추가').click()
+  await expect(node.getByLabel('풀이 길이')).toBeVisible()
+  await expect(node.getByLabel('캡션 길이')).toHaveCount(0)
+  await expect(node.getByLabel('편집할 프로필').locator('option')).toHaveCount(2)
+  await button(node, '샘플 테스트').click()
+  const trial = page.locator('.trial-dialog')
+  await expect(trial.getByLabel('초안 프로필')).toHaveValue('')
+  await expect(trial.getByLabel('초안 프로필').locator('option:checked')).toHaveText(
+    '샘플별 자동 선택',
+  )
+  await button(trial, '닫기').click()
+  await button(node, '편집 완료').click()
   await capture(page, 'workflow-mobile')
   const body = editor.locator('.dialog-body').first()
   expect(await body.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1)

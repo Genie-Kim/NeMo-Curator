@@ -1,6 +1,6 @@
 # 데이터셋마다 독립적으로 작업하기
 
-[위키 홈](README.md) · [예제 3종](../datasets/README.md) · [입력 규격](data.md) · [모니터링](monitor.md) · [자동 최적화](optimizer.md)
+[위키 홈](README.md) · [예제 4종](../datasets/README.md) · [입력 규격](data.md) · [모니터링](monitor.md) · [자동 최적화](optimizer.md)
 
 ## 1. 종류와 설정 선택
 
@@ -14,10 +14,9 @@ uv run vlm-curator dataset list
 | `--kind` | 생성 대상 | `reference` 모드의 입력 |
 |---|---|---|
 | `sft` | 검증 가능한 풀이와 정답 | `question`, `gold_answer`, 선택적 `hints` |
-| `caption` | 개별 및 비교 캡션 | `caption_conditions`의 필수 사실과 선택적 `bbox` |
-| `mixed` | 입력 행에 따라 두 종류 모두 | 해당하는 필드를 함께 넣는다 |
+| `caption` | 이미지 1~2장의 설명 또는 두 장의 비교 캡션 | `caption_conditions`의 필수 사실과 선택적 `bbox` |
 
-세 종류 모두 `sample_id`와 `images`가 필요하다. `dataset.toml`의 종류가 풀이·캡션 경로를 결정한다. 초기화 시 지정한 설정과 프롬프트를 복사하므로 이후에는 해당 데이터셋 안의 파일을 편집한다. `--config`를 생략하면 [로컬 OpenAI 호환 서버](operations.md), `reference` 모드, 동시 작업 10개로 시작한다. 위 예시는 [Codex 설정](../configs/conditioned-luna.toml)을 명시해 워커 2개로 시작한다.
+기본값은 `sft`다. 두 종류 모두 `sample_id`와 `images`가 필요하다. `dataset.toml`의 종류가 풀이·캡션 경로를 결정한다. 초기화 시 지정한 설정과 프롬프트를 복사하므로 이후에는 해당 데이터셋 안의 파일을 편집한다. `--config`를 생략하면 [로컬 OpenAI 호환 서버](operations.md), `reference` 모드, 동시 작업 10개로 시작한다. 위 예시는 [Codex 설정](../configs/conditioned-luna.toml)을 명시해 워커 2개로 시작한다.
 
 ```text
 datasets/geometry/
@@ -37,6 +36,24 @@ datasets/geometry/
 ├── experiments/               실험별 점수, 후보, 검수 기록
 └── runs/                      실행별 학습 파일과 체크포인트
 ```
+
+### 같은 원본으로 SFT와 캡션을 모두 만들 때
+
+```sh
+uv run vlm-curator dataset init datasets/charts-sft --kind sft
+uv run vlm-curator dataset init datasets/charts-caption --kind caption
+```
+
+예를 들어 메뉴와 주문서 두 장에 대해 결제액을 묻는 문제는 `charts-sft`에, 두 문서의 항목과 배치를 묘사하는 작업은 `charts-caption`에 둔다. 두 데이터셋에서 같은 `sample_id`와 이미지 순서를 사용하면 결과를 나중에 연결하기 쉽다. 중복 검사는 데이터셋별로 이루어지므로 분할도 똑같이 맞춘다. 프롬프트, 루브릭, 버전, 실행 이름과 결과는 각각 관리한다.
+
+### 기존 설정 이전하기
+
+기존 `mixed` 작업 공간은 기록 조회용으로 둔다. 예전 체크포인트와 버전 원본을 보존하고 새 작업 공간에 필요한 입력, 이미지, 모델 설정과 프롬프트만 옮긴다. 각 데이터셋의 그래프에서 해당 생성 노드부터 저장까지 한 경로만 연결한다.
+
+- SFT에는 `sft = true`와 `captions = []`를 사용한다. 캡션에는 `sft = false`와 `captions = ["dense", "comparative"]`를 사용한다. `short`와 `dense` 중 하나만 지정한다.
+- `candidates`와 `blind_retry`는 삭제한다. 여러 후보가 필요한 단계에 [롤아웃 구간과 루브릭](rollouts.md)을 지정한다.
+- 여러 프로필을 등록할 때는 `profile_mode = "sample"`을 사용한다. 특정 언어·분량만 필요하면 `--profile`로 고정한다.
+- `dataset check`로 두 작업 공간을 각각 확인한 뒤 새 실행 이름을 지정한다.
 
 ## 2. 입력 분리와 검사
 
@@ -74,5 +91,5 @@ uv run vlm-curator dataset status datasets/geometry
 
 1. `dataset check`, `dataset run`, `optimize`는 활성 버전을 사용한다. 특정 버전을 일회성으로 선택하려면 `--version`을 붙인다. `--version base`는 현재 `pipeline.toml`과 `prompts/base/`를 읽는다.
 2. [파이프라인 편집](editor.md)에서 기본값을 불러와 프롬프트와 모델 설정, [출력 프로필](profiles.md)을 한 버전으로 저장한다. 기존 버전에서 분기할 때도 새 이름을 사용한다. 기본 파일에서 직접 프로필을 추가하려면 `pipeline.toml`에 `[[pipeline.profiles]]`를 설정한다.
-3. `--profile ko-short`처럼 선택한 버전에 등록된 프로필을 지정하면 한 프로필로만 생성하거나 최적화한다. 생략하면 생성은 해당 버전의 프로필 적용 방식을 따르고, 최적화는 공통 지시문을 찾는다.
-4. `conditioning`이나 `blind_retry`를 변경할 때는 해당 모드의 [템플릿](prompts.md)도 함께 준비하고 `dataset check`로 다시 확인한다.
+3. `--profile ko-short`처럼 선택한 버전에 등록된 프로필을 지정하면 한 프로필로만 생성하거나 최적화한다. 생략하면 생성은 샘플마다 프로필 하나를 배정하고, 최적화는 공통 지시문을 찾는다.
+4. `conditioning`을 변경할 때는 해당 모드의 [템플릿](prompts.md)도 함께 준비하고 `dataset check`로 다시 확인한다.

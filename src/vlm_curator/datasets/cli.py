@@ -29,7 +29,7 @@ def register(commands, positive) -> None:
     listing.add_argument("root", nargs="?", default=Path("datasets"), type=Path)
     init = actions.add_parser("init", help="create an empty dataset workspace")
     init.add_argument("root", type=Path)
-    init.add_argument("--kind", choices=("mixed", "sft", "caption"), default="mixed")
+    init.add_argument("--kind", choices=("sft", "caption"), default="sft")
     init.add_argument("--config", type=Path, help="copy endpoint, prompt and profile settings")
     activate = actions.add_parser(
         "activate", help="select a validated snapshot or roll back to base"

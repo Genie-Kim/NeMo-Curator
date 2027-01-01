@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useRef } from 'react'
 import { Check, Plus } from 'lucide-react'
 import { CopyText } from '../ui'
 import type { Variables } from '../editor-api'
@@ -10,7 +10,7 @@ const variableHints: Record<string, string> = {
   conditions: '캡션에 필요한 사실과 위치 정보',
   requires_both: '두 이미지가 모두 필요한지 여부',
   image_count: '입력 이미지 수',
-  attempt: '현재 시도 번호',
+  attempt: '파이프라인 실행 번호 (항상 1)',
   candidate: '검수할 생성 결과',
   kind: '캡션 유형',
   response_language: '응답 언어',
@@ -20,7 +20,7 @@ const variableHints: Record<string, string> = {
   terms: '필수 용어 목록',
   term_map: '선택 용어 표기 규칙',
   length: '출력 길이 지시문',
-  feedback: '재시도할 때 전달하는 형식 교정 안내',
+  feedback: '이전 템플릿 호환용 빈 값',
 }
 
 // Match string.Template's two variable forms and its escaped dollar sign.
@@ -44,10 +44,8 @@ function checkVariables(text: string, fields: Variables) {
 
 export function TemplateEditor({ stage, draft, fields, update }: NodeEditorProps) {
   const area = useRef<HTMLTextAreaElement>(null)
-  const [retry, setRetry] = useState(false)
   const { templates } = draft
-  const retryKey = 'retry_' + stage
-  const key = retry && retryKey in templates ? retryKey : stage
+  const key = stage
   const text = templates[key] || ''
   const guidance = templates.guidance && JSON.parse(templates.guidance)[key]
   const variables = fields[key]
@@ -65,16 +63,6 @@ export function TemplateEditor({ stage, draft, fields, update }: NodeEditorProps
   }
   return (
     <div className="ne-template">
-      {retryKey in templates && (
-        <div className="ne-variants" role="group" aria-label="시도별 프롬프트">
-          <button type="button" aria-pressed={!retry} onClick={() => setRetry(false)}>
-            첫 생성
-          </button>
-          <button type="button" aria-pressed={retry} onClick={() => setRetry(true)}>
-            참조 없는 재시도
-          </button>
-        </div>
-      )}
       <div className="ne-paper">
         <div className="between">
           <code>{key}.txt</code>

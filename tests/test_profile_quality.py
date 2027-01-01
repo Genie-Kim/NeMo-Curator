@@ -123,7 +123,6 @@ def test_glossary_rejects_translations_only_when_present():
     assert check_text("오른쪽에 막대가 있다.", p, "dense") is None
     assert check_text("Memory가 가장 크다.", p, "dense") is None
     assert check_text("메모리가 가장 크다.", p, "dense") == "term_mismatch"
-    note = p.retry_note("메모리가 가장 크다.", "dense")
-    assert "Memory" in note and "가장" not in note
+    assert p.disallowed_terms("메모리가 가장 크다.") == p.term_map
     with pytest.raises(ValueError, match="disallowed spelling"):
         Profile(name="conflict", language="ko", required_terms=["메모리"], term_map=p.term_map)

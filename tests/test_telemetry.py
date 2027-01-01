@@ -11,7 +11,7 @@ from time import monotonic, sleep
 import pytest
 
 from vlm_curator.backend import BackendError, EndpointError
-from vlm_curator.config import Config
+from vlm_curator.config import Config, RolloutSettings
 from vlm_curator.pipeline.runner import run
 
 ROOT = Path(__file__).parents[1]
@@ -118,49 +118,32 @@ def test_live_stage_cooperative_stop_and_resume(cfg, tmp_path):
     ]
 
 
-def test_retry_stages_and_no_private_event_payload(cfg, tmp_path):
-    cfg.pipeline.candidates = 2
-    cfg.pipeline.blind_retry = True
-    cfg.pipeline.captions = ["dense"]
-    caption = {"text": "There are two red circles."}
-    check = dict(condition_id=1, covered=True, visible=True, position_matches=True, quote="circles")
-    backend = Script(
-        SOLUTION | {"answer": "3"},
-        SOLUTION,
-        REVIEW,
-        caption,
-        REVIEW | {"visual": False},
-        caption,
-        REVIEW,
-        {"checks": [check], "reason": "ok"},
-    )
+def test_only_rollout_stages_repeat_and_no_private_event_payload(cfg, tmp_path):
+    cfg.pipeline.rollouts = [
+        RolloutSettings(input="solve", output="solve", count=2, rubrics=[{"kind": "answer"}])
+    ]
+    backend = Script(SOLUTION | {"answer": "3"}, SOLUTION, REVIEW)
     out = tmp_path / "run"
-    assert run(cfg, manifest(tmp_path), out, backend=backend)["counts"] == {"accepted": 2}
+    assert run(cfg, manifest(tmp_path), out, backend=backend)["counts"] == {"accepted": 1}
     assert history(out) == [
         "started",
         "loading",
+        "rollout",
         "solve",
-        "check",
-        "retry_solve",
+        "score_rollout",
+        "rollout",
+        "solve",
+        "score_rollout",
         "check",
         "judge_solution",
-        "accepted",
-        "loading",
-        "caption",
-        "check",
-        "judge_caption",
-        "retry_caption",
-        "check",
-        "judge_caption",
-        "judge_conditions",
         "accepted",
         "exporting",
         "completed",
     ]
-    assert query(out, "SELECT stage, attempt FROM jobs") == [("accepted", 2)] * 2
-    assert query(out, "SELECT job_id, attempt FROM events WHERE stage LIKE 'retry_%'") == [
+    assert query(out, "SELECT stage, attempt FROM jobs") == [("accepted", 1)]
+    assert query(out, "SELECT job_id, attempt FROM events WHERE stage='rollout' ORDER BY id") == [
+        (1, 1),
         (1, 2),
-        (2, 2),
     ]
     events = query(out, "SELECT * FROM events")
     assert all(len(event) == 5 and event[1] > 0 for event in events)

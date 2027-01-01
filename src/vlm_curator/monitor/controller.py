@@ -142,6 +142,10 @@ class Controller:
         resume: bool = False,
     ) -> dict:
         ds = Dataset(dataset_path(self.root, dataset))
+        if ds.kind == "mixed":
+            raise ConflictError(
+                "이전 혼합 데이터셋은 조회 전용입니다. SFT와 캡션을 별도 데이터셋으로 만드세요."
+            )
         directory = _monitor_dir(ds.root)
         output = named_path(ds.runs, name)
         with self._lock:

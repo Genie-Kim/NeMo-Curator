@@ -4,6 +4,7 @@ import type { Length, Profile } from '../editor-api'
 import { Notice, Select } from '../ui'
 import { Effort, NumberField, patchPipeline, type NodeEditorProps } from './fields'
 import { TemplateEditor } from './TemplateEditor'
+import { has } from '../workflow'
 
 function ProfileFields({
   profile,
@@ -144,19 +145,14 @@ function ProfileFields({
 }
 
 export function ProfileEditor(props: NodeEditorProps) {
-  const { stage, draft, update } = props
+  const { draft, update } = props
   const { pipeline } = draft.settings
   const { profiles } = pipeline
   const [selected, select] = useState(0)
   const index = Math.min(selected, profiles.length - 1)
   const profile = profiles[index]
   function replace(items: Profile[]) {
-    update(
-      patchPipeline(draft, {
-        profiles: items,
-        profile_mode: items.length ? pipeline.profile_mode : 'all',
-      }),
-    )
+    update(patchPipeline(draft, { profiles: items, profile_mode: 'sample' }))
   }
   function add() {
     let n = profiles.length + 1
@@ -171,8 +167,8 @@ export function ProfileEditor(props: NodeEditorProps) {
   return (
     <div className="fields">
       <Notice>
-        프로필 이름, 언어와 필수 용어는 풀이와 캡션이 공유합니다. 길이와 추론 강도는 각 생성
-        노드에서 따로 지정합니다.
+        프로필을 여러 개 등록해도 샘플마다 하나만 선택합니다. 같은 샘플의 생성과 다듬기, 롤아웃
+        후보에 같은 프로필을 적용합니다.
       </Notice>
       <div className="ne-picker">
         {profile && (
@@ -202,7 +198,7 @@ export function ProfileEditor(props: NodeEditorProps) {
         <ProfileFields
           profile={profile}
           profiles={profiles}
-          solve={stage === 'solve'}
+          solve={has(pipeline.workflow!, 'solve')}
           change={(patch) =>
             replace(profiles.map((p, i) => (i === index ? { ...p, ...patch } : p)))
           }

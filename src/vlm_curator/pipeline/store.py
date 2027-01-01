@@ -17,7 +17,7 @@ SCHEMA = """
 CREATE TABLE samples (id TEXT PRIMARY KEY);
 CREATE TABLE sources (key TEXT PRIMARY KEY, split TEXT);
 CREATE TABLE jobs (
-    id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT, label TEXT, payload TEXT, sample_id TEXT,
+    id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT, label TEXT, payload TEXT, sample_id TEXT NOT NULL,
     status TEXT DEFAULT 'pending', result TEXT,
     stage TEXT DEFAULT 'pending', attempt INTEGER DEFAULT 0, updated_at REAL
 );
@@ -54,7 +54,7 @@ def _prepare_history(db: sqlite3.Connection) -> None:
         db.execute("CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, stage)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_stage ON jobs(stage)")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_kind ON jobs(kind, status, stage)")
-        db.execute("CREATE INDEX IF NOT EXISTS jobs_sample ON jobs(sample_id)")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_sample ON jobs(sample_id)")
         # An unclean shutdown may have left a pending job with an in-flight stage.
         db.execute(
             "UPDATE jobs SET stage='pending', attempt=0, updated_at=NULL "
@@ -120,6 +120,10 @@ def initialize(
         version = 3  # Language, public SFT instructions and length/term checks.
     if config.pipeline.rollouts:
         version = 4  # Select a winner at each configured range's output.
+    if not config.pipeline.sft:
+        # Old caption plans could schedule multiple rows per sample or use a
+        # single image of a pair. Never resume those with the joint caption policy.
+        version = 5
     recipe = {"format": version, "config": settings, "templates": prompts.templates}
     if config.pipeline.profiles:
         recipe["length_bands"] = BANDS

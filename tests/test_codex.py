@@ -106,7 +106,12 @@ def test_codex_does_not_fallback(backend, monkeypatch, error):
 def test_codex_manifest_plan(tmp_path):
     cfg = Config.load(CONFIG)
     plan = validate(cfg, ROOT / "examples/luna/samples.jsonl")
-    assert plan["jobs"] == {"sft": 2, "short": 2, "dense": 2, "comparative": 1}
+    assert plan["jobs"] == {"sft": 2}
+    captions = Config.load(ROOT / "configs/codex-luna-captions.toml")
+    assert validate(captions, ROOT / "examples/luna/samples.jsonl")["jobs"] == {
+        "dense": 1,
+        "comparative": 1,
+    }
     cfg.pipeline.prompt_dir = ROOT / "examples/luna/prompts/v2"
     v2 = validate(cfg, ROOT / "examples/luna/samples.jsonl")
     assert plan["input_sha256"] == v2["input_sha256"]

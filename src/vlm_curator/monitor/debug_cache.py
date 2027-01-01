@@ -7,6 +7,8 @@ from secrets import token_bytes
 from threading import Lock
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from ..conditioning import caption_conditions, solution_reference
 from ..config import PipelineSettings
 from ..models import Job
@@ -185,7 +187,11 @@ def checkpoint(key: str, job: Job, result: dict, meta: dict) -> Trace | None:
     attempts = result.get("attempts", [])
     if not attempts:
         return None
-    path = RecipePath.for_job(job, meta["config"], meta["templates"])
+    try:
+        path = RecipePath.for_job(job, meta["config"], meta["templates"])
+    except ValidationError:
+        # Legacy graphs are viewable. Their inputs cannot seed a new executable graph.
+        return None
     attempt = attempts[-1]
     feedback = attempts[-2].get("feedback", "") if len(attempts) > 1 else ""
     number = attempt["attempt"]

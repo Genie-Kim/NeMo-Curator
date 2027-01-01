@@ -8,9 +8,14 @@ from ..recipe import Prompts
 from . import scaffold, splits
 
 
-def _kind(value: str) -> str:
-    if value not in ("sft", "caption", "mixed"):
-        raise ValueError("Dataset kind must be sft, caption or mixed")
+def _kind(value: str, *, existing: bool = False) -> str:
+    if value == "mixed":
+        # Keep historical runs and version lists accessible in the catalog.
+        if existing:
+            return value
+        raise ValueError("Create separate datasets with kind sft or caption")
+    if value not in ("sft", "caption"):
+        raise ValueError("Dataset kind must be sft or caption")
     return value
 
 
@@ -27,7 +32,7 @@ class Dataset:
     def __init__(self, root: Path):
         self.root = root.resolve()
         with _inside(self.root, "dataset.toml").open("rb") as stream:
-            self.kind = _kind(tomllib.load(stream).get("kind"))
+            self.kind = _kind(tomllib.load(stream).get("kind"), existing=True)
 
     @property
     def config_path(self) -> Path:
@@ -59,6 +64,10 @@ class Dataset:
         return _inside(self.data, f"{split}.jsonl")
 
     def config(self) -> Config:
+        if self.kind == "mixed":
+            raise ValueError(
+                "Legacy mixed dataset is read-only. Create separate SFT and caption datasets"
+            )
         config = Config.load(self.config_path)
         scaffold.scope(config.pipeline, self.kind)
         config.pipeline.image_root = self.data
@@ -73,7 +82,7 @@ class Dataset:
         return splits.check(self.data, {split: self.manifest(split) for split in splits.SPLITS})
 
 
-def create(root: Path, *, kind: str = "mixed", config: Path | None = None) -> Dataset:
+def create(root: Path, *, kind: str = "sft", config: Path | None = None) -> Dataset:
     """Snapshot source prompts and configuration into a new directory, never overwrite."""
     kind = _kind(kind)
     source = Config.load(config) if config is not None else scaffold.default_config()
@@ -83,7 +92,6 @@ def create(root: Path, *, kind: str = "mixed", config: Path | None = None) -> Da
     prompts = Prompts(
         settings.prompt_dir,
         conditioning=settings.conditioning,
-        blind_retry=settings.blind_retry,
         profiled=settings.prompt_dir is None or bool(settings.profiles),
     )
     files = {

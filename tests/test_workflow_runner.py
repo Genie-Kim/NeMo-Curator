@@ -79,33 +79,32 @@ class Script:
 def execute(tmp_path, graph, backend, *, stop=None, **settings):
     config = Config.load(ROOT / "configs/local.toml")
     pipeline = dict(
-        workflow=graph, workers=1, captions=["dense"], candidates=1, conditioning="reference"
+        workflow=graph, workers=1, sft="solve" in graph.paths(), conditioning="reference"
     )
     config.pipeline = config.pipeline.model_validate(pipeline | settings)
     path = tmp_path / "example.jsonl"
     path.write_text(json.dumps(ROW), encoding="utf-8")
-    out = tmp_path / "run"
+    out = tmp_path / next(iter(graph.paths()))
     stats = run(config, path, out, backend=backend, stop=stop)
     rows = [json.loads(line) for line in (out / "audit.jsonl").read_text().splitlines()]
     return out, stats, rows
 
 
-def test_two_paths_stage_order_private_inputs_and_export(tmp_path):
+def test_separate_datasets_stage_order_private_inputs_and_export(tmp_path):
     solution = ["solve", "review-1", "rewrite-2", "rewrite-1", "judge_solution", "check-solve"]
     caption = ["caption", "judge_conditions", "review-2", "check-caption"]
     first = SOLUTION | {"explanation": "FIRST draft."}
     second = SOLUTION | {"explanation": "SECOND draft."}
     backend = Script(first, REVIEW, second, SOLUTION, REVIEW, CAPTION, COVERAGE, REVIEW)
-    out, stats, rows = execute(
-        tmp_path,
-        workflow(solution, caption),
-        backend,
-        profiles=[{"name": "plain", "language": "en", "reasoning_effort": "high"}],
+    profiles = [{"name": "plain", "language": "en", "reasoning_effort": "high"}]
+    out, stats, rows = execute(tmp_path, workflow(solution), backend, profiles=profiles)
+    second_out, caption_stats, captions = execute(
+        tmp_path, workflow(caption), backend, profiles=profiles
     )
-    assert stats["counts"] == {"accepted": 2}
+    assert stats["counts"] == caption_stats["counts"] == {"accepted": 1}
     assert stats["by_kind"]["sft"]["reviews"] == 2
-    assert stats["by_kind"]["dense"]["condition_reviews"] == 1
-    sft, dense = [row["attempts"][0] for row in rows]
+    assert caption_stats["by_kind"]["dense"]["condition_reviews"] == 1
+    sft, dense = [row["attempts"][0] for row in rows + captions]
     assert [n["id"] for n in sft["nodes"]] == solution
     assert [n["id"] for n in dense["nodes"]] == caption
     assert sft["nodes"][0]["candidate"] == first
@@ -132,21 +131,18 @@ def test_two_paths_stage_order_private_inputs_and_export(tmp_path):
     assert CAPTION["text"] in backend.requests[-1].prompt
     text = (out / "sft.jsonl").read_text()
     assert SOLUTION["explanation"] in text and "draft" not in text and "PRIVATE" not in text
-    with closing(sqlite3.connect(out / "state.sqlite3")) as db:
-        stages = [r[0] for r in db.execute("SELECT stage FROM events ORDER BY id")]
-    assert stages == [
-        "started",
-        "loading",
-        *solution[:-1],
-        "check",
-        "accepted",
-        "loading",
-        *caption[:-1],
-        "check",
-        "accepted",
-        "exporting",
-        "completed",
-    ]
+    for folder, steps in ((out, solution), (second_out, caption)):
+        with closing(sqlite3.connect(folder / "state.sqlite3")) as db:
+            stages = [r[0] for r in db.execute("SELECT stage FROM events ORDER BY id")]
+        assert stages == [
+            "started",
+            "loading",
+            *steps[:-1],
+            "check",
+            "accepted",
+            "exporting",
+            "completed",
+        ]
 
 
 @pytest.mark.parametrize(
@@ -165,9 +161,7 @@ def test_two_paths_stage_order_private_inputs_and_export(tmp_path):
         ),
     ],
 )
-def test_dropping_a_branch_and_local_gate_does_not_bypass_export_checks(
-    tmp_path, path, replies, reason
-):
+def test_dropping_a_local_gate_does_not_bypass_export_checks(tmp_path, path, replies, reason):
     out, stats, rows = execute(tmp_path, workflow(path), Script(*replies))
     assert stats["counts"] == {"rejected": 1}
     assert stats["rejection_reasons"] == {reason: 1}
@@ -176,24 +170,18 @@ def test_dropping_a_branch_and_local_gate_does_not_bypass_export_checks(
     assert not (out / "sft.jsonl").read_bytes() and not (out / "pretrain.jsonl").read_bytes()
 
 
-def test_review_can_reject_before_rewrite_and_retry_without_references(tmp_path):
+def test_review_rejection_ends_path_before_rewrite(tmp_path):
     path = ["solve", "review-1", "rewrite-1"]
     backend = Script(
-        SOLUTION | {"explanation": "STALE candidate"},
-        REVIEW | {"source_mention": "STALE"},
-        SOLUTION,
-        REVIEW,
-        SOLUTION,
+        SOLUTION | {"explanation": "STALE candidate"}, REVIEW | {"source_mention": "STALE"}
     )
-    _, stats, rows = execute(tmp_path, workflow(path), backend, candidates=2, blind_retry=True)
-    assert stats["counts"] == {"accepted": 1}
-    first, second = rows[0]["attempts"]
+    _, stats, rows = execute(tmp_path, workflow(path), backend)
+    assert stats["counts"] == {"rejected": 1}
+    (first,) = rows[0]["attempts"]
     assert first["rejection"] == "reference_leak" and first["rejected_by"] == "review-1"
-    assert second["generation_mode"] == "blind"
-    assert [r.operation for r in backend.requests] == [*path[:2], *path]
+    assert [r.operation for r in backend.requests] == path[:2]
     assert "PRIVATE_HINT" in backend.requests[0].prompt
-    for req in backend.requests[2:]:
-        assert "PRIVATE" not in req.prompt and "STALE" not in req.prompt
+    assert "PRIVATE" not in backend.requests[1].prompt
 
 
 def test_stopping_during_rewrite_does_not_launch_or_log_the_next_review(tmp_path):
@@ -227,6 +215,7 @@ def test_custom_model_routes_per_instance_and_role(monkeypatch):
         judge={"model": "base-judge"},
         pipeline={
             "backend": "codex",
+            "sft": False,
             "workflow": workflow(
                 ["caption", "rewrite-1", "rewrite-2", "review-1", "review-2"],
                 models={
@@ -257,10 +246,13 @@ def test_demo_replays_custom_nodes_and_out_of_order_judges(tmp_path, monkeypatch
     monkeypatch.setattr(httpx.Client, "send", send)
     ds = Dataset(tmp_path / "멀티모달-QA")
     cfg = ds.config()
-    cfg.pipeline.workflow = workflow(
-        ["solve", "rewrite-1", "review-1", "judge_solution"],
-        ["caption", "judge_conditions", "rewrite-2", "review-2"],
-    )
+    cfg.pipeline.workflow = workflow(["solve", "rewrite-1", "review-1", "judge_solution"])
     stats = run(cfg, ds.manifest("train"), ds.runs / "graph")
-    assert stats["counts"] == {"accepted": 37, "rejected": 3}
+    assert stats["counts"] == {"accepted": 14, "rejected": 2}
     assert stats["by_kind"]["sft"]["reviews"] > stats["by_kind"]["sft"]["total"]
+    ds = Dataset(tmp_path / "이미지-캡션")
+    cfg = ds.config()
+    cfg.pipeline.workflow = workflow(["caption", "judge_conditions", "rewrite-2", "review-2"])
+    stats = run(cfg, ds.manifest("train"), ds.runs / "graph")
+    assert sum(stats["counts"].values()) == 16
+    assert not stats["counts"].get("failed")

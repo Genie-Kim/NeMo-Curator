@@ -26,7 +26,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def test_workflow_optimizer_projects_one_branch_and_budgets_custom_calls(tmp_path):
+def test_workflow_optimizer_keeps_dataset_path_and_budgets_custom_calls(tmp_path):
     ds = workspace(tmp_path)
     reg = Registry(ds)
     config, prompts = reg.load()
@@ -40,7 +40,7 @@ def test_workflow_optimizer_projects_one_branch_and_budgets_custom_calls(tmp_pat
     reg.publish("custom", prompts, {"source": "manual"}, config=config)
     exp = Experiment(ds, "solve", SMALL, version="custom")
     assert list(exp.config.pipeline.workflow.paths()) == ["solve"]
-    assert set(exp.snapshot_config.pipeline.workflow.paths()) == {"solve", "caption"}
+    assert exp.snapshot_config.pipeline.workflow == exp.config.pipeline.workflow
     plan = exp.execute(plan_only=True)
     assert plan["minimum_calls"] == 4 * 3 + 1
     assert plan["affordable_candidates"] == 0
@@ -55,7 +55,7 @@ def test_workflow_optimizer_projects_one_branch_and_budgets_custom_calls(tmp_pat
         Experiment(ds, "solve", SMALL, version="no-score")
 
 
-def workspace(tmp_path, kind="mixed"):
+def workspace(tmp_path, kind="sft"):
     ds = create(tmp_path / "도형", kind=kind)
     for split in ("train", "dev", "holdout"):
         row = dict(
@@ -178,29 +178,34 @@ def test_two_generations_fixed_judge_registration_and_rollback(tmp_path):
     assert reg.active == "base"
 
 
-def test_profile_and_operation_isolation_across_versions(tmp_path):
-    ds = workspace(tmp_path)
+@pytest.mark.parametrize(
+    "kind, target, other, cost",
+    [("sft", "solve", "caption", 9), ("caption", "caption", "solve", 13)],
+)
+def test_profile_and_operation_isolation_across_versions(tmp_path, kind, target, other, cost):
+    ds = workspace(tmp_path, kind=kind)
     with ds.config_path.open("a") as stream:
         stream.write(
             '\n[[pipeline.profiles]]\nname="brief"\nlanguage="ko"\n'
             '[[pipeline.profiles]]\nname="detailed"\nlanguage="ko"\n'
         )
     reg = Registry(ds)
-    Experiment(ds, "solve", SMALL, profile="brief").execute("first", backend=Script())
+    budget = SearchSettings(population=1, generations=1, max_calls=cost)
+    with pytest.raises(ValueError, match="disabled"):
+        Experiment(ds, other, budget)
+    Experiment(ds, target, budget, profile="brief").execute("first", backend=Script())
     reg.activate("first")
-    exp = Experiment(
-        ds, "caption", SearchSettings(population=1, generations=1, max_calls=13), profile="detailed"
-    )
+    exp = Experiment(ds, target, budget, profile="detailed")
     report = exp.execute("second", backend=Script([IDEAS[1]]))
-    assert report["calls_used"] == 13
+    assert report["calls_used"] == cost
     assert report["parent"] == "first" and reg.active == "first"
     config, prompts = reg.load("second")
     short, long = config.pipeline.profiles
     for op, profile, expected in [
-        ("solve", short, IDEAS[0]),
-        ("solve", long, None),
-        ("caption", short, None),
-        ("caption", long, IDEAS[1]),
+        (target, short, IDEAS[0]),
+        (target, long, IDEAS[1]),
+        (other, short, None),
+        (other, long, None),
     ]:
         rendered = prompts.render(
             op,

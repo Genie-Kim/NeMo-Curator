@@ -7,13 +7,13 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
-from ..config import PipelineSettings
+from ..config import PipelineSnapshot
 from ..models import Job
 from ..optimizer.registry import named_path
 from ..pipeline.export import training_row
 from ..pipeline.lease import file_busy
 from ..pipeline.media import identify
-from ..workflow import resolve_workflow
+from ..workflow import recorded_workflow
 
 TERMINAL = ("accepted", "rejected", "failed")
 BUSY = ("starting", "running", "stopping")
@@ -39,9 +39,11 @@ def has_events(db):
 
 def public_config(config, *, detail=True):
     """Allowlist display fields. Omit endpoint addresses, credentials and local paths."""
-    pipeline = config["pipeline"].copy()
+    pipeline = PipelineSnapshot.model_validate(config["pipeline"]).model_dump(
+        mode="json", exclude_unset=True, exclude={"image_root", "prompt_dir"}
+    )
     # Use the run snapshot, including for checkpoints from before graph editing.
-    graph = resolve_workflow(PipelineSettings.model_validate(pipeline))
+    graph = recorded_workflow(pipeline)
     workflow = graph.model_dump(mode="json", exclude_none=True)
     if not detail:
         # Avoid polling every dataset's instructions on the dashboard.
@@ -59,7 +61,7 @@ def public_config(config, *, detail=True):
             ]
     return {
         "pipeline": {
-            **{k: v for k, v in pipeline.items() if k not in {"image_root", "prompt_dir"}},
+            **pipeline,
             "workflow": workflow,
         },
         **{

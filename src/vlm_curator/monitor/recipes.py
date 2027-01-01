@@ -62,9 +62,7 @@ def describe(ds: Dataset, version: str | None = None) -> dict:
     pipeline = config.pipeline
     fields = {
         name: {"required": sorted(required), "optional": sorted(optional)}
-        for name, (required, optional) in Prompts.fields(
-            pipeline.conditioning, pipeline.blind_retry
-        ).items()
+        for name, (required, optional) in Prompts.fields(pipeline.conditioning).items()
     }
     if "guidance" in prompts.source_templates:
         fields["guidance"] = {"required": [], "optional": []}
@@ -109,9 +107,9 @@ def _settings_issue(exc: ValidationError) -> str:
             "다른 백엔드는 model, temperature, max_tokens가 필요합니다."
         ),
         "profiles": "프로필 이름, 언어, 길이 범위, 용어와 effort 값을 확인하세요.",
-        "profile_mode": "프로필 선택 방식은 all 또는 sample입니다.",
+        "profile_mode": "프로필 선택 방식은 sample을 사용하세요.",
         "workers": f"동시 작업 수는 1~{MAX_WORKERS} 사이의 정수로 지정하세요.",
-        "candidates": "후보 수는 1 이상의 정수로 지정하세요.",
+        "candidates": "샘플마다 한 번만 실행합니다. 반복하려면 롤아웃 구간을 설정하세요.",
         "tolerance": "정답 허용 오차는 0 이상의 수로 지정하세요.",
         "temperature": "temperature는 0~2 사이의 수로 지정하세요.",
         "max_tokens": "max_tokens는 1 이상의 정수로 지정하세요.",
@@ -123,8 +121,8 @@ def _settings_issue(exc: ValidationError) -> str:
             return message
     if path == ("pipeline",):
         return (
-            "프로필 이름은 중복될 수 없으며 sample 방식에는 프로필이 필요합니다. "
-            "blind_retry 사용 시 후보를 2개 이상 지정하세요."
+            "각 프로필의 이름은 고유해야 합니다.  "
+            "여러 프로필이 있으면 sample 방식으로 하나를 선택하세요."
         )
     return "모델과 파이프라인 설정을 확인하세요."
 

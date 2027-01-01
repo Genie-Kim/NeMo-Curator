@@ -5,7 +5,7 @@ import { modelRoles, type ModelRole, type PipelineSettings } from './editor-api'
 import { Effort, NumberField, patchPipeline, type NodeEditorProps } from './node/fields'
 import { ProfileEditor } from './node/ProfileEditor'
 import { TemplateEditor } from './node/TemplateEditor'
-import { CopyText, Notice, Select } from './ui'
+import { CopyText, Notice } from './ui'
 import './node-editor.css'
 
 export function NodeEditor(props: NodeEditorProps) {
@@ -198,40 +198,24 @@ function PipelineFields({ stage, draft, update }: NodeEditorProps) {
         <small>
           생성 시작 시 기본으로 사용할 값입니다. 서버가 허용하는 동시 요청 수를 확인하세요.
         </small>
-        <label>
-          출력 프로필 적용 방식
-          <Select
-            aria-label="출력 프로필 적용 방식"
-            value={pipeline.profile_mode}
-            disabled={!pipeline.profiles.length}
-            onChange={(e) =>
-              patch({ profile_mode: e.target.value as PipelineSettings['profile_mode'] })
-            }
-          >
-            <option value="all">모든 프로필로 생성</option>
-            <option value="sample">작업별 프로필 1개 선택</option>
-          </Select>
-        </label>
+        <Notice>
+          샘플마다 파이프라인을 한 번 실행합니다. 이미지가 두 장이면 함께 처리합니다. 여러 후보를
+          비교하려면 롤아웃 설정에서 반복할 구간과 채점 기준을 지정하세요.
+        </Notice>
         <small>
           {pipeline.profiles.length
-            ? '작업별로 1개를 선택하면 같은 데이터와 설정으로 다시 실행해도 동일한 프로필이 적용됩니다.'
-            : '생성 노드의 출력 프로필에서 프로필을 추가하면 적용 방식을 선택할 수 있습니다.'}
+            ? '샘플별로 출력 프로필을 하나만 적용합니다. 데이터와 설정이 같으면 같은 프로필을 선택합니다.'
+            : '생성 노드의 출력 프로필에서 언어, 길이와 추론 강도를 지정할 수 있습니다.'}
         </small>
       </div>
     )
-  const blind = 'retry_solve' in draft.templates || 'retry_caption' in draft.templates
   return (
     <div className="fields">
-      <NumberField
-        label="최대 시도 횟수"
-        value={pipeline.candidates}
-        min={blind ? 2 : 1}
-        change={(candidates) => patch({ candidates })}
-      />
-      <small>
-        풀이와 캡션에 공통으로 적용하며 첫 시도도 포함합니다.{' '}
-        {blind && '참조 없는 재시도를 위해 2회 이상 지정하세요.'}
-      </small>
+      <Notice>
+        {stage === 'check-caption' && '빈 캡션과 숨은 추론 태그, 출력 프로필 위반을 검사합니다. '}
+        검사에서 반려된 후보는 다음 단계로 전달하지 않습니다. 롤아웃 구간에서는 나머지 후보를 계속
+        평가합니다.
+      </Notice>
       {stage === 'check-solve' && (
         <>
           <NumberField

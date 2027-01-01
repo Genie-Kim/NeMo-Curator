@@ -22,8 +22,6 @@ def write(path, rows):
 def audit(tmp_path):
     cfg = Config.load(ROOT / "configs/local.toml")
     cfg.pipeline.conditioning = "reference"
-    cfg.pipeline.blind_retry = True
-    cfg.pipeline.candidates = 2
     cfg.pipeline.workers = 1
     cfg.pipeline.captions = ["dense"]
     cfg.pipeline.sft = False
@@ -35,7 +33,7 @@ def audit(tmp_path):
                 "sample_id": str(i),
                 "caption_conditions": [{"fact": "PRIVATE"}],
             }
-            for i in range(3)
+            for i in range(5)
         ],
     )
     passed = dict(
@@ -91,12 +89,12 @@ def test_independent_review_finds_a_miss_and_does_not_count_empty_text(audit, ca
     result = json.loads(capsys.readouterr().out)
     assert result["all"] == result["dense"] == result["captions"]
     c = result["all"]
-    assert c["jobs"] == 3 and c["empty"] == 1
-    assert c["first"] == {"n": 2, "leaks": 2, "rate": 1}
+    assert c["jobs"] == 5 and c["empty"] == 1
+    assert c["first"] == {"n": 4, "leaks": 2, "rate": 0.5}
     assert c["generated"] == {"n": 4, "leaks": 2, "rate": 0.5}
     assert c["accepted"] == {"n": 2, "leaks": 1, "rate": 0.5}
     assert c["filter_flags"] == c["confirmed_flags"] == 1
-    assert c["recovered"] == c["first_pass"] == 1
+    assert c["recovered"] == 0 and c["first_pass"] == 2
     with pytest.raises(FileExistsError):
         worksheet(directory, path)
 

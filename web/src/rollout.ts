@@ -1,5 +1,5 @@
 import type { Workflow } from './api'
-import { path, branches, branchName, has, type Branch } from './workflow'
+import { path, branches, has, type Branch } from './workflow'
 
 export type Rubric = {
   kind: 'judge' | 'answer' | 'length'
@@ -90,27 +90,21 @@ export const forBranch = (graph: Workflow, branch: Branch, ranges: Rollout[] = [
 const modelNodes = (nodes: string[]) => nodes.filter((id) => !id.startsWith('check-')).length
 
 // Outside ranges each step runs once. Ranges are disjoint, so their costs add.
-export function maxCalls(nodes: string[], attempts: number, ranges: Rollout[] = []) {
-  const active = ranges.filter((spec) => segment(nodes, spec).length)
-  if (!active.length) return modelNodes(nodes) * attempts
-  return active.reduce((calls, spec) => {
+export function maxCalls(nodes: string[], ranges: Rollout[] = []) {
+  return ranges.reduce((calls, spec) => {
+    const repeated = segment(nodes, spec)
+    if (!repeated.length) return calls
     const judges = spec.rubrics.filter((r) => r.kind === 'judge').length
-    return calls + modelNodes(segment(nodes, spec)) * (spec.count - 1) + judges * spec.count
+    return calls + modelNodes(repeated) * (spec.count - 1) + judges * spec.count
   }, modelNodes(nodes))
 }
 
-export function costHint(graph: Workflow, attempts: number, ranges: Rollout[]) {
+export function costHint(graph: Workflow, ranges: Rollout[] = []) {
   if (ranges.some((r) => !Number.isInteger(r.count) || r.count < 1 || r.count > 64)) return ''
-  const estimates = branches
-    .filter((b) => has(graph, b))
-    .map(
-      (b) =>
-        branchName(b) +
-        ' ' +
-        maxCalls(path(graph, b), attempts, ranges).toLocaleString('ko') +
-        '회',
-    )
-  return '작업 한 건당 최대 모델 호출 · ' + estimates.join(' · ')
+  const branch = branches.find((b) => has(graph, b))
+  if (!branch) return ''
+  const calls = maxCalls(path(graph, branch), ranges)
+  return '샘플당 모델 호출 최대 ' + calls.toLocaleString('ko') + '회'
 }
 export type RangeMarker = { index: number; count: number; input: boolean; output: boolean }
 export function rangeMarkers(graph: Workflow, ranges: Rollout[] = []) {

@@ -59,20 +59,12 @@ def test_pair_pipeline_judge_and_gold_separation(cfg, tmp_path):
             return next(self.results)
 
     backend = Scripted()
-    backend.results = iter(
-        [SOLUTION | {"answer": "6"}, SOLUTION, REVIEW | {"visual": False}, SOLUTION, REVIEW]
-    )
+    backend.results = iter([SOLUTION, REVIEW])
     out = tmp_path / "out"
     summary = run(cfg, manifest(tmp_path, PAIR), out, backend=backend)
     assert summary["counts"] == {"accepted": 1}
-    assert summary["rejection_reasons"] == {"answer_mismatch": 1, "judge_rejected": 1}
-    assert [r.operation for r in backend.calls] == [
-        "solve",
-        "solve",
-        "judge_solution",
-        "solve",
-        "judge_solution",
-    ]
+    assert not summary["rejection_reasons"]
+    assert [r.operation for r in backend.calls] == ["solve", "judge_solution"]
     for req in backend.calls:
         assert req.images == tuple(PAIR["images"])
         assert "LABEL" not in req.prompt
@@ -80,7 +72,7 @@ def test_pair_pipeline_judge_and_gold_separation(cfg, tmp_path):
     (row,) = records(out / "sft.jsonl")
     assert "verified" not in str(row) and "LABEL" not in str(row)
     assert row["messages"][-1]["content"] == "17 - 12 = 5\n5"
-    assert summary["by_kind"]["sft"]["visual_failures"] == 1
+    assert summary["by_kind"]["sft"]["visual_failures"] == 0
 
 
 def test_ten_workers_in_parallel_and_ordered_export(cfg, tmp_path):
@@ -111,17 +103,20 @@ def test_ten_workers_in_parallel_and_ordered_export(cfg, tmp_path):
     assert [s["sample_id"] for s in records(out / "sft.jsonl")] == [str(i) for i in range(37)]
 
 
-def test_mixed_dataset_caption_dedup_and_positions(tmp_path):
+def test_caption_only_dedup_and_positions(tmp_path):
     cfg = Config.load(ROOT / "configs/local.toml")
+    cfg.pipeline.sft = False
+    cfg.pipeline.captions = ["dense", "comparative"]
     out = tmp_path / "out"
     backend = Stub()
     reverse = PAIR | {"sample_id": "rev", "images": PAIR["images"][::-1]}
     image_only = {"sample_id": "one", "images": PAIR["images"][:1]}
-    path = manifest(tmp_path, PAIR, reverse, image_only)
+    path = manifest(tmp_path, PAIR, reverse, image_only, image_only | {"sample_id": "duplicate"})
     summary = run(cfg, path, out, backend=backend)
-    assert summary["counts"] == {"accepted": 8}
-    assert summary["duplicates"] == 6
-    assert len(records(out / "sft.jsonl")) == 2
+    assert summary["counts"] == {"accepted": 3}
+    assert summary["duplicates"] == 1
+    assert not records(out / "sft.jsonl")
+    assert len(backend.calls) == 6
     captions = records(out / "pretrain.jsonl")
     assert [c["images"] for c in captions if c["kind"] == "comparative"] == [
         PAIR["images"],
@@ -132,18 +127,21 @@ def test_mixed_dataset_caption_dedup_and_positions(tmp_path):
             assert "LABEL" not in req.prompt and PAIR["question"] not in req.prompt
 
 
-def test_judge_vetoes_caption_and_exhausts_solution_candidates(cfg, tmp_path):
+@pytest.mark.parametrize("sft", [True, False])
+def test_judge_veto_ends_the_sample_without_regeneration(cfg, tmp_path, sft):
     class Reject(Stub):
         def generate(self, request):
             if request.role == "judge":
                 return REVIEW | {"logic": False}
             return super().generate(request)
 
-    cfg.pipeline.captions = ["comparative"]
+    cfg.pipeline.sft = sft
+    cfg.pipeline.captions = [] if sft else ["comparative"]
     out = tmp_path / "out"
     result = run(cfg, manifest(tmp_path, PAIR), out, backend=Reject())
-    assert result["counts"] == {"rejected": 2}
-    assert result["rejection_reasons"] == {"judge_rejected": 4}
+    assert result["counts"] == {"rejected": 1}
+    assert result["rejection_reasons"] == {"judge_rejected": 1}
+    assert len(records(out / "audit.jsonl")[0]["attempts"]) == 1
     for name in ("sft", "pretrain", "failed"):
         assert not records(out / f"{name}.jsonl")
 
@@ -151,13 +149,12 @@ def test_judge_vetoes_caption_and_exhausts_solution_candidates(cfg, tmp_path):
 def test_resume_only_failed_preserves_other_results(cfg, tmp_path):
     class Flaky(Stub):
         def generate(self, request):
-            if request.operation == "caption":
+            if request.operation == "solve" and "Second?" in request.prompt:
                 raise BackendError("temporary")
             return super().generate(request)
 
-    cfg.pipeline.captions = ["comparative"]
     out = tmp_path / "out"
-    path = manifest(tmp_path, PAIR)
+    path = manifest(tmp_path, PAIR, PAIR | {"sample_id": "second", "question": "Second?"})
     result = run(cfg, path, out, backend=Flaky())
     assert result["counts"] == {"accepted": 1, "failed": 1}
     assert records(out / "failed.jsonl")[0]["error"] == "temporary"
@@ -167,10 +164,11 @@ def test_resume_only_failed_preserves_other_results(cfg, tmp_path):
     cfg.pipeline.workers = 1
     result = run(cfg, path, out, resume=True, backend=backend)
     assert result["counts"] == {"accepted": 2}
-    assert [r.operation for r in backend.calls] == ["caption", "judge_caption"]
+    assert [r.operation for r in backend.calls] == ["solve", "judge_solution"]
+    assert "Second?" in backend.calls[0].prompt
     run(cfg, path, out, resume=True, backend=backend)
     assert len(backend.calls) == 2 and not records(out / "failed.jsonl")
-    assert len(records(out / "sft.jsonl")) == 1
+    assert len(records(out / "sft.jsonl")) == 2
     cfg.teacher.model = "another-model"
     with pytest.raises(ValueError, match="changed"):
         run(cfg, path, out, resume=True, backend=backend)
@@ -181,7 +179,9 @@ def test_resume_only_failed_preserves_other_results(cfg, tmp_path):
     [("solve", False), ("caption", False), ("judge_solution", True), ("judge_caption", True)],
 )
 def test_compare_distinguishes_teacher_and_judge_overrides(cfg, tmp_path, node, judge_changed):
-    cfg.pipeline.captions = ["comparative"]
+    if "caption" in node:
+        cfg.pipeline.sft = False
+        cfg.pipeline.captions = ["comparative"]
     source = manifest(tmp_path, PAIR)
     a, b = tmp_path / "base", tmp_path / "variant"
     run(cfg, source, a, backend=Stub())
@@ -204,7 +204,7 @@ def test_prompt_edits_require_new_run_and_are_comparable(cfg, tmp_path):
     cfg.pipeline.prompt_dir = tmp_path / "prompts"
     assert main(["prompts", "--output", str(cfg.pipeline.prompt_dir)]) == 0
     result = run(cfg, path, a, backend=Sensitive())
-    assert result["rejection_reasons"]["missing_evidence"] == 3
+    assert result["rejection_reasons"]["missing_evidence"] == 1
     (cfg.pipeline.prompt_dir / "solve.txt").write_text("variant: $question")
     with pytest.raises(ValueError, match="changed"):
         run(cfg, path, a, resume=True, backend=Sensitive())
@@ -316,7 +316,7 @@ def test_cli_auth_error_stops_entire_run(tmp_path, monkeypatch, capsys):
     assert main(["validate", *args]) == 0
     assert main(["run", *args, "--workers", "1", "--output", str(out)]) == 2
     assert "HTTP 401" in capsys.readouterr().err
-    assert [r["status"] for r in records(out / "audit.jsonl")] == ["failed"] + ["pending"] * 6
+    assert [r["status"] for r in records(out / "audit.jsonl")] == ["failed", "pending"]
     assert "private" not in (out / "failed.jsonl").read_text()
 
 
@@ -341,3 +341,70 @@ def test_export_deduplicates_standalone_final_answer(cfg, tmp_path):
     run(cfg, manifest(tmp_path, PAIR), out, backend=Repeated())
     (row,) = records(out / "sft.jsonl")
     assert row["messages"][1]["content"] == "17 - 12 = 5\n5"
+
+
+@pytest.mark.parametrize("sft", [True, False])
+def test_one_scheduled_pipeline_per_sample_even_with_profiles_and_rollouts(
+    cfg, sft, tmp_path, monkeypatch
+):
+    from collections import Counter
+
+    from vlm_curator.config import PipelineSettings
+    from vlm_curator.pipeline.inference import Generator
+
+    op = "solve" if sft else "caption"
+    judge = "judge_solution" if sft else "judge_caption"
+    cfg.pipeline = PipelineSettings(
+        sft=sft,
+        workers=10,
+        profiles=[{"name": name, "language": "en"} for name in ("a", "b", "c")],
+        rollouts=[dict(input=op, output=op, count=3, rubrics=[dict(kind="length", min_chars=1)])],
+    )
+    rows = [
+        PAIR | {"sample_id": str(i), "images": [f"https://example.org/{i}.png", PAIR["images"][1]]}
+        for i in range(12)
+    ]
+    path = manifest(tmp_path, *rows)
+    out = tmp_path / "count"
+    scheduled = []
+    original = Generator.run
+
+    def track(self, job, *args, **kwargs):
+        scheduled.append(job.sample.sample_id)
+        assert job.profile and len(job.image_ids) == len(job.sample.images) == 2
+        return original(self, job, *args, **kwargs)
+
+    class English(Stub):
+        def generate(self, request):
+            data = super().generate(request)
+            return (
+                data | {"explanation": "The difference is five."}
+                if request.operation == "solve"
+                else data
+            )
+
+    monkeypatch.setattr(Generator, "run", track)
+    backend = English()
+    summary = run(cfg, path, out, backend=backend)
+    run(cfg, path, out, backend=backend, resume=True)
+    assert summary["counts"] == {"accepted": len(rows)}
+    assert Counter(scheduled) == Counter(row["sample_id"] for row in rows)
+    assert Counter(req.operation for req in backend.calls) == {op: 36, judge: 12}
+    audit = records(out / "audit.jsonl")
+    assert len(audit) == len(rows)
+    assert all(
+        len(row["attempts"]) == 1 and len(row["rollout_ranges"][0]["rollouts"]) == 3
+        for row in audit
+    )
+
+
+@pytest.mark.parametrize("sft", [True, False])
+def test_wrong_task_row_aborts_entire_plan_before_inference(cfg, sft, tmp_path):
+    from vlm_curator.config import PipelineSettings
+
+    cfg.pipeline = PipelineSettings(sft=sft, captions=[] if sft else ["comparative"])
+    invalid = {"sample_id": "bad", "images": PAIR["images"][:1]}
+    backend = Stub()
+    with pytest.raises(ValueError, match="in.jsonl:2"):
+        run(cfg, manifest(tmp_path, PAIR, invalid), tmp_path / "invalid", backend=backend)
+    assert not backend.calls and not (tmp_path / "invalid/state.sqlite3").exists()

@@ -3,10 +3,9 @@
 backend = "codex"
 conditioning = "reference"
 workers = 3
-candidates = 3
 failure_limit = 3
-captions = ["dense"]
-profile_mode = "all"
+captions = []
+profile_mode = "sample"
 profile_seed = 42
 
 [[pipeline.profiles]]

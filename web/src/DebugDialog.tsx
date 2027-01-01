@@ -85,9 +85,9 @@ export function DebugDialog({ session: d, url, dataset, draft, demo, close, edit
   const isolated = mode === 'node' || mode === 'from'
   const blocked = isolated && !info?.ready
   const chain = info ? range(mode, info.nodes, info.node) : []
-  const { candidates, rollouts = [] } = draft.settings.pipeline
+  const { rollouts = [] } = draft.settings.pipeline
   const ranges = rollouts.filter((r) => info && segment(info.nodes, r).length)
-  const calls = mode === 'all' ? maxCalls(chain, candidates, ranges) : maxCalls(chain, 1)
+  const calls = maxCalls(chain, mode === 'all' ? ranges : [])
   const local = info?.node.startsWith('check-')
   const backendError = calls ? dataset.backend_issue : null
   const changeSample = (

@@ -27,7 +27,7 @@ def test_create_default_workspace_and_run_preflight(tmp_path, monkeypatch):
     root = Path("datasets/도형 연습")
     ds = create(root)
     assert ds.root == root.resolve()
-    assert ds.kind == "mixed"
+    assert ds.kind == "sft"
     assert ds.config_path == ds.root / "pipeline.toml"
     assert ds.optimizer_path == ds.root / "optimizer.toml"
     assert ds.prompts == ds.root / "prompts/base"
@@ -71,16 +71,16 @@ def test_create_default_workspace_and_run_preflight(tmp_path, monkeypatch):
     )
     _write(ds.manifest("dev"), row)
     assert ds.check_splits() == {"train": 0, "dev": 1, "holdout": 0}
-    assert validate(config, ds.manifest("dev"))["jobs"] == {"sft": 1, "dense": 1}
+    assert validate(config, ds.manifest("dev"))["jobs"] == {"sft": 1}
 
 
 @pytest.mark.parametrize(
     ("kind", "sft", "captions"),
-    [("sft", True, []), ("caption", False, ["short"]), ("mixed", True, ["short"])],
+    [("sft", True, []), ("caption", False, ["short"])],
 )
 def test_snapshot_preserves_custom_prompts_profiles_and_backend(tmp_path, kind, sft, captions):
     custom = tmp_path / "custom"
-    prompts = Prompts(conditioning="reference", blind_retry=True, profiled=True)
+    prompts = Prompts(conditioning="reference", profiled=True)
     prompts.templates["solve"] += "\n추가 설명을 작성한다."
     prompts.set_guidance({"solve": {"korean": "단위를 밝혀 주세요."}})
     prompts.save(custom)
@@ -90,7 +90,6 @@ def test_snapshot_preserves_custom_prompts_profiles_and_backend(tmp_path, kind, 
 [pipeline]
 backend = "codex"
 conditioning = "reference"
-blind_retry = true
 workers = 7
 captions = ["short"]
 sft = false
@@ -240,3 +239,15 @@ def test_workspace_symlinks_cannot_escape(tmp_path):
     ds.runs.symlink_to(tmp_path)
     with pytest.raises(ValueError, match="escapes"):
         _ = ds.runs
+
+
+def test_cannot_create_a_mixed_workspace_or_execute_ambiguous_caption_types(tmp_path):
+    from vlm_curator.config import PipelineSettings
+
+    with pytest.raises(ValueError, match="separate"):
+        create(tmp_path / "mixed", kind="mixed")
+    assert not (tmp_path / "mixed").exists()
+    with pytest.raises(ValueError, match="separate"):
+        PipelineSettings(sft=True, captions=["dense"])
+    with pytest.raises(ValueError, match="short or dense"):
+        PipelineSettings(sft=False, captions=["short", "dense", "comparative"])

@@ -35,19 +35,20 @@ def _order(workflow):
     return {key: [n.id for n in path] for key, path in workflow.paths().items()}
 
 
-def test_default_workflow_uses_enabled_branches_and_reference_conditioning():
+def test_default_workflow_uses_one_task_and_reference_conditioning():
     settings = PipelineSettings()
     assert _order(resolve_workflow(settings)) == {
         "solve": ["solve", "check-solve", "judge_solution"],
+    }
+    assert _order(resolve_workflow(PipelineSettings(sft=False))) == {
         "caption": ["caption", "check-caption", "judge_caption"],
     }
     assert settings.workflow is None
     assert _order(default_workflow(PipelineSettings(sft=False, conditioning="reference"))) == {
         "caption": ["caption", "check-caption", "judge_caption", "judge_conditions"]
     }
-    assert _order(default_workflow(PipelineSettings(captions=[]))) == {
-        "solve": ["solve", "check-solve", "judge_solution"]
-    }
+    with pytest.raises(ValidationError, match="separate"):
+        PipelineSettings(sft=True, captions=["dense"])
 
 
 def test_paths_follow_edges_and_support_multiple_custom_nodes():
@@ -111,11 +112,12 @@ def test_invalid_wiring_or_parameters(edit):
         Workflow.model_validate(data)
 
 
-def test_mixed_branches_cannot_share_a_review_node():
+@pytest.mark.parametrize("target", ["review-1", "exporting"])
+def test_mixed_branches_are_forbidden_even_without_shared_nodes(target):
     data = _chain("solve", "review-1")
     data["nodes"].append(dict(id="caption", op="caption", x=80, y=90))
     data["edges"].extend(
-        [{"source": "loading", "target": "caption"}, {"source": "caption", "target": "review-1"}]
+        [{"source": "loading", "target": "caption"}, {"source": "caption", "target": target}]
     )
     with pytest.raises(ValidationError):
         Workflow.model_validate(data)
@@ -126,7 +128,7 @@ def test_mixed_branches_cannot_share_a_review_node():
     [
         ({"sft": False}, ["solve"]),
         ({"captions": []}, ["caption"]),
-        ({"conditioning": "blind"}, ["caption", "judge_conditions"]),
+        ({"sft": False, "conditioning": "blind"}, ["caption", "judge_conditions"]),
     ],
 )
 def test_task_restrictions_also_apply_to_saved_graphs(options, ids):
@@ -156,7 +158,7 @@ def test_editor_rejects_custom_node_model_of_wrong_backend_or_transport(tmp_path
 
 
 def test_workflows_are_versioned_per_dataset_and_detect_tampering(tmp_path):
-    ds = create(tmp_path / "first")
+    ds = create(tmp_path / "first", kind="caption")
     other = create(tmp_path / "second")
     registry = Registry(ds)
     config, prompts = registry.load()
@@ -189,18 +191,22 @@ def test_workflows_are_versioned_per_dataset_and_detect_tampering(tmp_path):
     assert registry.active == "legacy"
 
 
-def test_dataset_scopes_project_a_mixed_toml_graph(tmp_path):
-    src = create(tmp_path / "src")
+@pytest.mark.parametrize(
+    "kind, task, other_kind, other_task",
+    [("sft", "solve", "caption", "caption"), ("caption", "caption", "sft", "solve")],
+)
+def test_dataset_toml_graph_cannot_cross_task_types(tmp_path, kind, task, other_kind, other_task):
+    src = create(tmp_path / "src", kind=kind)
     config = src.config()
     config.pipeline.workflow = default_workflow(config.pipeline)
     src.config_path.write_text(pipeline_toml(config))
     assert Config.load(src.config_path) == config
-    ds = create(tmp_path / "target", kind="sft", config=src.config_path)
+    ds = create(tmp_path / "target", kind=kind, config=src.config_path)
     scoped = ds.config().pipeline.workflow
-    assert scoped == config.pipeline.workflow.only("solve")
-    assert set(scoped.paths()) == {"solve"}
-    with pytest.raises(ValueError, match="no caption"):
-        create(tmp_path / "absent", kind="caption", config=ds.config_path)
+    assert scoped == config.pipeline.workflow
+    assert set(scoped.paths()) == {task}
+    with pytest.raises(ValueError, match=f"no {other_task}"):
+        create(tmp_path / "absent", kind=other_kind, config=ds.config_path)
 
 
 def test_checkpoint_keeps_workflow_and_rejects_changed_connections(tmp_path):

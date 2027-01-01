@@ -52,43 +52,38 @@ def job(tmp_path):
 
 
 def generator(root, *results, **options):
-    settings = PipelineSettings(conditioning="reference", candidates=3, **options)
+    settings = PipelineSettings(conditioning="reference", **options)
     return Generator(Script(*results), Prompts.from_settings(settings), settings, root)
 
 
-def test_all_retains_trace_per_attempt_and_frozen_retry_omits_references(job, tmp_path):
-    run = generator(tmp_path, SOLUTION | {"answer": "4"}, SOLUTION, REVIEW, blind_retry=True)
+def test_all_stops_on_rejection_and_explicit_rerun_replaces_the_trace(job, tmp_path):
+    run = generator(tmp_path, SOLUTION | {"answer": "4"}, SOLUTION, REVIEW)
     plan = DebugPlan()
     result = run.run(job, debug=plan)
-    assert result["status"] == "accepted"
-    assert [n.id for n in plan.events] == [
-        "solve",
-        "check-solve",
-        "solve",
-        "check-solve",
-        "judge_solution",
-    ]
-    first, invalid, retry, local, judge = plan.events
+    assert result["status"] == "rejected" and len(result["attempts"]) == 1
+    assert plan.calls == len(run.backend.calls) == 1
+    assert [n.id for n in plan.events] == ["solve", "check-solve"]
+    first, invalid = plan.events
     assert first.attempt == 1 and "PRIVATE_HINT" in first.prompt
     assert invalid.output == {"passed": False} and invalid.rejection == "answer_mismatch"
     assert invalid.candidate == first.output
-    assert retry.attempt == 2 and retry.candidate is None and retry.output == SOLUTION
+    result = run.run(job, debug=plan)
+    assert result["status"] == "accepted" and len(result["attempts"]) == 1
+    assert plan.calls == 2 and len(run.backend.calls) == 3
+    assert [n.id for n in plan.events] == ["solve", "check-solve", "judge_solution"]
+    repeated, local, judge = plan.events
+    assert repeated.attempt == 1 and repeated.candidate is None and repeated.output == SOLUTION
+    assert repeated.prompt == first.prompt
     assert local.prompt is local.usage is None and local.output == {"passed": True}
     assert judge.candidate == SOLUTION and judge.output == REVIEW
-    assert [event.usage for event in (first, retry, judge)] == [
+    assert [event.usage for event in (first, repeated, judge)] == [
         {"total_tokens": 10},
         {"total_tokens": 20},
         {"total_tokens": 30},
     ]
-    assert "PRIVATE_HINT" not in retry.prompt and "PRIVATE_HINT" not in repr(first)
+    assert "PRIVATE_HINT" not in judge.prompt and "PRIVATE_HINT" not in repr(first)
     assert all(e.elapsed_ms >= 0 for e in plan.events)
-    assert result["attempts"][1]["nodes"][-1]["review"] == REVIEW
-    pin = DebugPlan("node", retry.id, attempt=retry.attempt, feedback="NEVER_SEND")
-    replay = generator(tmp_path, SOLUTION, blind_retry=True)
-    assert replay.run(job, debug=pin)["status"] == "completed"
-    assert len(replay.backend.calls) == 1
-    assert pin.events[0].prompt == retry.prompt
-    assert "NEVER_SEND" not in pin.events[0].prompt
+    assert result["attempts"][0]["nodes"][-1]["review"] == REVIEW
 
 
 def test_node_accepts_only_its_input_and_from_checks_the_export_boundary(job, tmp_path):
@@ -111,25 +106,49 @@ def test_node_accepts_only_its_input_and_from_checks_the_export_boundary(job, tm
     assert [r.operation for r in run.backend.calls] == ["solve", "judge_solution", "judge_solution"]
 
 
-def test_profile_retry_replays_attempt_and_public_feedback(job, tmp_path):
+def test_profile_gate_repeats_only_in_a_rollout_and_pin_replays_one_node(job, tmp_path):
     profile = Profile(name="english", language="en", required_terms=["circles"])
     job = job.model_copy(update={"profile": profile})
     run = generator(
         tmp_path,
         SOLUTION | {"explanation": "Three dots."},
         SOLUTION,
+        {"score": 95},
         REVIEW,
         SOLUTION,
         profiles=[profile],
+        rollouts=[
+            dict(
+                input="solve",
+                output="check-solve",
+                count=2,
+                rubrics=[dict(kind="judge", prompt="Check required terms.")],
+            )
+        ],
     )
     trace = DebugPlan()
-    assert run.run(job, debug=trace)["status"] == "accepted"
-    retry = trace.events[2]
-    assert retry.id == "solve" and retry.attempt == 2 and retry.feedback
-    assert retry.feedback in retry.prompt and "Three dots" not in retry.prompt
-    pinned = DebugPlan("node", "solve", attempt=retry.attempt, feedback=retry.feedback)
+    result = run.run(job, debug=trace)
+    assert result["status"] == "accepted" and len(result["attempts"]) == 1
+    (section,) = result["rollout_ranges"]
+    assert section["selected_rollout"] == 2
+    assert section["rollouts"][0]["rejection"] == "missing_required_term"
+    assert trace.calls == 4
+    assert [r.operation for r in run.backend.calls] == [
+        "solve",
+        "solve",
+        "score_rollout",
+        "judge_solution",
+    ]
+    assert run.backend.calls[0].prompt == run.backend.calls[1].prompt
+    assert "Three dots" not in run.backend.calls[1].prompt
+    assert all("PRIVATE_HINT" not in call.prompt for call in run.backend.calls[2:])
+    assert [e.id for e in trace.events] == ["solve", "check-solve", "judge_solution"]
+    winner = trace.events[0]
+    assert winner.attempt == 1 and winner.output == SOLUTION
+    pinned = DebugPlan("node", "solve")
     assert run.run(job, debug=pinned)["status"] == "completed"
-    assert pinned.events[0].prompt == retry.prompt
+    assert pinned.calls == 1 and len(run.backend.calls) == 5
+    assert pinned.events[0].prompt == winner.prompt
 
 
 def test_pinned_comparative_condition_check_uses_both_images(tmp_path):
@@ -149,7 +168,7 @@ def test_pinned_comparative_condition_check_uses_both_images(tmp_path):
         ],
         reason="correct",
     )
-    run = generator(tmp_path, output)
+    run = generator(tmp_path, output, sft=False)
     plan = DebugPlan("node", "judge_conditions", {"text": "The second image is darker."})
     assert run.run(job, debug=plan)["status"] == "completed"
     (call,) = run.backend.calls
@@ -182,7 +201,7 @@ def test_from_custom_rewrite_passes_new_caption_to_each_following_node(job, tmp_
     )
     old = {"text": "Old caption."}
     new = {"text": "New caption."}
-    run = generator(tmp_path, new, REVIEW, workflow=graph)
+    run = generator(tmp_path, new, REVIEW, workflow=graph, sft=False)
     pin = DebugPlan("from", "rewrite-1", old)
     out = run.run(job.model_copy(update={"kind": "dense"}), debug=pin)
     assert out["status"] == "accepted"

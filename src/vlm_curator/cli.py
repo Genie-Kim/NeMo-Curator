@@ -44,7 +44,6 @@ def parser() -> argparse.ArgumentParser:
             )
     prompts = commands.add_parser("prompts", help="copy built-in templates into a new directory")
     prompts.add_argument("--conditioning", choices=["blind", "reference"], default="blind")
-    prompts.add_argument("--blind-retry", action="store_true", help="include fresh retry prompts")
     prompts.add_argument(
         "--profiles", action="store_true", help="include language and length controls"
     )
@@ -72,9 +71,7 @@ def main(argv: list[str] | None = None) -> int:
             monitor.serve(args)
             return 0
         if args.command == "prompts":
-            prompts = Prompts(
-                conditioning=args.conditioning, blind_retry=args.blind_retry, profiled=args.profiles
-            )
+            prompts = Prompts(conditioning=args.conditioning, profiled=args.profiles)
             prompts.save(args.output)
             return 0
         if args.command in ("dataset", "optimize"):

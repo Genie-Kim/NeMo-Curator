@@ -1,6 +1,5 @@
 """Public answer controls. Reasoning budgets and visible text limits are independent."""
 
-import json
 import re
 from typing import Annotated, Literal
 
@@ -100,24 +99,6 @@ class Profile(BaseModel):
             for term in self.required_terms
             if not re.search(r"(?<![A-Za-z0-9_])" + re.escape(term) + r"(?![A-Za-z0-9_])", text)
         ]
-
-    def retry_note(self, text: str, kind: str) -> str:
-        """Only emit formatting statistics and public terms, never generated prose."""
-        notes = []
-        if missing := self.missing_terms(text):
-            terms = json.dumps(missing, ensure_ascii=False)
-            notes.append(f"본문에 빠진 필수 표기 {terms}를 각각 독립된 단어로 포함한다.")
-        if translated := self.disallowed_terms(text):
-            terms = json.dumps(translated, ensure_ascii=False)
-            notes.append(f"다음 용어를 오른쪽 표기로 쓴다. {terms}")
-        limits = self.limits(kind)
-        if limits and not limits.min_chars <= len(text) <= limits.max_chars:
-            if len(text) > limits.max_chars:
-                action = "핵심 근거를 남기고, 중복된 단위와 부연을 덜어 더 짧게 쓴다."
-            else:
-                action = "확인 가능한 비교와 세부 근거를 더해 구체적으로 쓴다."
-            notes.append(f"직전 분량은 {len(text)}자, 목표는 {limits.target}자다. {action}")
-        return " ".join(notes) or f"본문 문장 전체를 {self.language_name}로 쓴다."
 
 
 _QUOTED = re.compile(

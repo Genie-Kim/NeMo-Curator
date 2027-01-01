@@ -19,14 +19,12 @@ JUDGE = {"kind": "judge", "prompt": "Grade the visual support.", "weight": 3}
 ANSWER = {"kind": "answer"}
 
 
-def config(count, *, rubrics=None, minimum=0, candidates=1, captions=None):
+def config(count, *, rubrics=None, minimum=0):
     endpoint = Endpoint(model="local", base_url="http://localhost:8000")
     return Config(
         teacher=endpoint,
         judge=endpoint,
         pipeline=PipelineSettings(
-            captions=captions or [],
-            candidates=candidates,
             workers=1,
             rollouts=[
                 RolloutSettings(
@@ -109,7 +107,7 @@ def test_code_only_excludes_wrong_answers_and_keeps_first_tie(tmp_path):
 
 
 def test_no_outer_retry_even_if_all_draws_fail_and_threshold_is_inclusive(tmp_path):
-    cfg = config(2, candidates=2, minimum=85)
+    cfg = config(2, minimum=85)
     backend = Model([80, 60])
     out = tmp_path / "out"
     run(cfg, manifest(tmp_path, PAIR), out, backend=backend)
@@ -125,15 +123,23 @@ def test_no_outer_retry_even_if_all_draws_fail_and_threshold_is_inclusive(tmp_pa
     assert wrong.calls == ["solve", "solve"]
 
 
-def test_mixed_comparative_caption_and_solution_have_separate_winners(tmp_path):
-    cfg = config(2, captions=["comparative"])
-    cfg.pipeline.rollouts.append(
-        RolloutSettings(input="caption", output="caption", count=2, rubrics=[JUDGE])
+def test_separate_datasets_have_independent_winners_on_the_same_input(tmp_path):
+    cfg = config(2)
+    path = manifest(tmp_path, PAIR)
+    model = Model([60, 40, 70, 90])
+    first = tmp_path / "sft"
+    assert run(cfg, path, first, backend=model)["counts"] == {"accepted": 1}
+    cfg.pipeline = PipelineSettings(
+        sft=False,
+        rollouts=[RolloutSettings(input="caption", output="caption", count=2, rubrics=[JUDGE])],
     )
-    out = tmp_path / "mixed"
-    result = run(cfg, manifest(tmp_path, PAIR), out, backend=Model([60, 40, 70, 90]))
-    assert result["counts"] == {"accepted": 2}
-    a, b = [x["rollout_ranges"][0] for x in records(out / "audit.jsonl")]
+    out = tmp_path / "caption"
+    result = run(cfg, path, out, backend=model)
+    assert result["counts"] == {"accepted": 1}
+    a, b = [
+        json.loads((folder / "audit.jsonl").read_text())["rollout_ranges"][0]
+        for folder in (first, out)
+    ]
     assert (a["selected_rollout"], b["selected_rollout"]) == (1, 2)
     assert [x["score"] for x in b["rollouts"]] == [70, 90]
     assert [x["index"] for x in b["rollouts"][0]["scores"]] == [1]
@@ -226,7 +232,7 @@ def rewritten(cfg, order, segments):
 def test_two_ranges_fork_the_same_input_and_pass_only_the_selected_output(tmp_path):
     # Deliberately put the later range first in the settings.
     cfg = rewritten(
-        config(2, candidates=5),
+        config(2),
         ["solve", "rewrite-1", "check-solve", "rewrite-2", "judge_solution"],
         [
             RolloutSettings(input="rewrite-2", output="rewrite-2", count=2, rubrics=[JUDGE]),

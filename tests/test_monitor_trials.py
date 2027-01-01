@@ -13,7 +13,6 @@ from vlm_curator.optimizer.registry import Registry
 from vlm_curator.pipeline import runner
 from vlm_curator.profiles import Profile
 from vlm_curator.recipe import Prompts
-from vlm_curator.workflow import default_workflow
 
 
 class Script:
@@ -32,12 +31,21 @@ class Script:
                 evidence=[dict(image_index=1, fact="private-evidence")],
             )
         if req.operation == "caption":
-            return {"text": "A red rectangle."}
+            if len(req.images) == 2:
+                return {"text": "The first rectangle is blue and the second is red."}
+            color = "blue" if "private-fact-1" in req.prompt else "red"
+            return {"text": f"A {color} rectangle."}
         if req.operation == "judge_conditions":
-            check = dict(
-                visible=True, covered=True, position_matches=True, condition_id=1, quote="red"
+            colors = (
+                ["blue", "red"]
+                if len(req.images) == 2
+                else ["blue" if "private-fact-1" in req.prompt else "red"]
             )
-            return {"checks": [check], "reason": "private-review"}
+            checks = [
+                dict(visible=True, covered=True, position_matches=True, condition_id=i, quote=color)
+                for i, color in enumerate(colors, start=1)
+            ]
+            return {"checks": checks, "reason": "private-review"}
         return dict(
             visual=True,
             logic=self.accept,
@@ -50,27 +58,35 @@ class Script:
 
 @pytest.fixture
 def ds(tmp_path):
-    ds = create(tmp_path / "데이터")
+    ds = create(tmp_path / "풀이", kind="sft")
+    row = dict(
+        sample_id="Remote-B",
+        images=["https://example.com/x.png?token=private-url"],
+        question="How many?",
+        gold_answer="private-answer",
+        answer_aliases=["3"],
+        hints=["private-hint"],
+    )
+    ds.manifest("train").write_text(json.dumps(row) + "\n")
+    return ds
+
+
+@pytest.fixture
+def caption_ds(tmp_path):
+    ds = create(tmp_path / "캡션", kind="caption")
     images = ["images/left.png", "images/right.png"]
     for ref, color in zip(images, ["blue", "red"], strict=True):
         Image.new("RGB", (5, 6), color).save(ds.data / ref)
+    facts = [
+        dict(image_index=i, fact=f"private-fact-{i}", bbox=[0.1, 0.2, 0.9, 0.8]) for i in (1, 2)
+    ]
     samples = [
+        dict(sample_id="Pair-A", images=images, compare=True, caption_conditions=facts),
+        dict(sample_id="Single-1", images=images[:1], caption_conditions=facts[:1]),
         dict(
-            sample_id="Pair-A",
-            images=images,
-            compare=True,
-            caption_conditions=[
-                dict(image_index=i, fact=f"private-fact-{i}", bbox=[0.1, 0.2, 0.9, 0.8])
-                for i in (1, 2)
-            ],
-        ),
-        dict(
-            sample_id="Remote-B",
-            images=["https://example.com/x.png?token=private-url"],
-            question="How many?",
-            gold_answer="private-answer",
-            answer_aliases=["3"],
-            hints=["private-hint"],
+            sample_id="Single-2",
+            images=images[1:],
+            caption_conditions=[facts[1] | {"image_index": 1}],
         ),
     ]
     ds.manifest("train").write_text("".join(json.dumps(s) + "\n" for s in samples))
@@ -89,30 +105,33 @@ def select(ds, run=None, **filters):
     return dict(job_id=job["id"], sample_id=job["sample_id"], profile=job["profile"], run=run)
 
 
-def test_preview_restores_a_branch_omitted_from_the_active_version(ds, script):
-    registry = Registry(ds)
-    config, prompts = registry.load()
-    graph = default_workflow(config.pipeline)
-    config.pipeline.workflow = graph.only("caption")
-    registry.publish("captions", prompts, {"source": "manual"}, config=config)
-    registry.activate("captions")
-    choices = trials.choices(ds, None, kind="caption")
-    assert choices["items"] and all(item["kind"] != "sft" for item in choices["items"])
-    selected = select(ds, kind="sft")
+def test_preview_offers_only_the_datasets_task_and_keeps_image_pair_together(
+    ds, caption_ds, script
+):
+    assert not trials.choices(ds, None, kind="caption")["items"]
+    assert not trials.choices(caption_ds, None, kind="sft")["items"]
+    (item,) = trials.choices(caption_ds, None, q="pair", kind="caption")["items"]
+    assert item["kind"] == "comparative" and item["images"] == 2
+    selected = select(caption_ds, q="pair")
     with pytest.raises(ValueError, match="disabled"):
-        trials.compare(ds, config, prompts, **selected)
+        trials.compare(caption_ds, *Registry(ds).load(), **selected)
     assert not script.calls
-    config.pipeline.workflow = graph
-    result = trials.compare(ds, config, prompts, **selected)
-    assert result["after"]["status"] == "accepted"
+    result = trials.compare(caption_ds, *Registry(caption_ds).load(), **selected)
+    assert result["images"] == [True, True] and result["after"]["status"] == "accepted"
+    assert [r.operation for r in script.calls] == ["caption", "judge_caption", "judge_conditions"]
+    assert all(len(r.images) == 2 for r in script.calls)
+    assert all(f"private-fact-{i}" in script.calls[0].prompt for i in (1, 2))
+    assert "private-fact" not in script.calls[1].prompt
+    assert "private-" not in json.dumps(result)
 
 
-def test_exact_single_image_choice_and_checks(ds, script):
-    page = trials.choices(ds, None, q="PAIR", kind="dense", limit=1)
+def test_exact_single_image_choice_and_checks(caption_ds, script):
+    ds = caption_ds
+    page = trials.choices(ds, None, q="SINGLE", kind="dense", limit=1)
     assert page["more"] and "private-" not in json.dumps(page)
-    selected = select(ds, q="pair", kind="dense", offset=1)
+    selected = select(ds, q="single", kind="dense", offset=1)
     assert page["items"][0]["id"] != selected["job_id"]
-    assert not trials.choices(ds, None, q="pair", kind="dense", offset=1)["more"]
+    assert not trials.choices(ds, None, q="single", kind="dense", offset=1)["more"]
     assert trials.test_image(ds, None, selected["job_id"], 0) == (
         (ds.data / "images/right.png").read_bytes(),
         "image/png",
@@ -170,12 +189,47 @@ def test_opt_in_baseline_new_profile_and_private_annotations(ds, script):
     assert not list(ds.runs.iterdir())
 
 
+def test_draft_auto_profile_matches_generation_without_duplicating_choices(ds, script):
+    source = ds.manifest("train")
+    template = json.loads(source.read_text())
+    source.write_text(
+        "".join(
+            json.dumps(template | {"sample_id": f"row-{i}", "question": f"Count in row {i}?"})
+            + "\n"
+            for i in range(12)
+        )
+    )
+    choices = trials.choices(ds, None)["items"]
+    assert len(choices) == 12 and all(choice["profile"] is None for choice in choices)
+    cfg = ds.config()
+    cfg.pipeline.profiles = [
+        Profile(name=effort, language="en", reasoning_effort=effort) for effort in ("low", "high")
+    ]
+    prompts = Prompts.from_settings(cfg.pipeline)
+    runner.run(cfg, source, ds.runs / "configured", backend=script, prompts=prompts)
+    saved = trials.choices(ds, "configured")["items"]
+    assert len(saved) == 12 and {item["profile"] for item in saved} == {"low", "high"}
+    script.calls.clear()
+    for original, final in zip(choices, saved, strict=True):
+        assert original["sample_id"] == final["sample_id"]
+        result = trials.compare(
+            ds,
+            cfg,
+            prompts,
+            run=None,
+            job_id=original["id"],
+            sample_id=original["sample_id"],
+            profile=None,
+        )
+        assert result["after"]["profile"] == final["profile"]
+        assert script.calls[-2].reasoning_effort == final["profile"]
+    assert len(script.calls) == 2 * len(choices)
+
+
 @pytest.mark.parametrize("accepted", [True, False])
 def test_reuses_checkpoint_result_without_changing_it(ds, script, accepted):
     path = ds.runs / "finished"
     cfg, prompts = Registry(ds).load()
-    cfg.pipeline.candidates = 1
-    cfg.pipeline.captions = []
     cfg.teacher.model = "original-model"
     script.accept = accepted
     runner.run(cfg, ds.manifest("train"), path, backend=script, prompt_version="v-old")
@@ -197,7 +251,8 @@ def test_reuses_checkpoint_result_without_changing_it(ds, script, accepted):
     assert {p.name: p.read_bytes() for p in path.iterdir()} == original
 
 
-def test_stale_inputs_and_wrong_sample_refused_before_inference(ds, script):
+def test_stale_inputs_and_wrong_sample_refused_before_inference(caption_ds, script):
+    ds = caption_ds
     cfg, prompts = Registry(ds).load()
     stop = Event()
     stop.set()
@@ -233,7 +288,8 @@ def test_stop_during_baseline_skips_judge_and_draft(ds, script):
     assert result["after"]["status"] == result["before"]["status"] == "pending"
 
 
-def test_search_and_thumbnail_do_not_decode_unrelated_images(ds, script):
+def test_search_and_thumbnail_do_not_decode_unrelated_images(caption_ds, script):
+    ds = caption_ds
     source = ds.manifest("train")
     unrelated = json.dumps({"sample_id": "irrelevant", "images": ["absent.png"]})
     source.write_text(unrelated + "\n" + source.read_text())
