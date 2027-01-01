@@ -1,7 +1,6 @@
 """Exercise the node debugger through HTTP with the editor's offline VLM."""
 
 import shutil
-import time
 from itertools import pairwise
 from unittest.mock import Mock
 
@@ -34,20 +33,9 @@ def _add_rewrite(client, draft):
     return graph
 
 
-def _wait(client, token, state="completed", *, url=API + "/debug"):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        job = checked(client.get(url + "/" + token))
-        if job["state"] not in {"running", "stopping"}:
-            assert job["state"] == state, job
-            return job
-        time.sleep(0.01)
-    pytest.fail(f"Debug job did not settle: {job}")
-
-
 def _run(client, selection, mode):
     job = post(client, "/debug", dict(selection, mode=mode), 202)
-    result = _wait(client, job["id"])["result"]
+    result = editor.finished(client, job["id"], url=API + "/debug")["result"]
     assert result["mode"] == mode
     assert result["elapsed_ms"] >= 0
     return result
@@ -223,7 +211,7 @@ def test_conditional_caption_hides_annotations_in_cache_and_rendered_prompts(cap
         args = trials.select(caption_ds, kind="dense")
         selection = dict(args, draft=draft, node="judge_conditions", mode="all")
         token = checked(browser.post(url, json=selection, headers=HEADERS), 202)["id"]
-        step = _wait(browser, token, url=url)["result"]["after"]
+        step = editor.finished(browser, token, url=url)["result"]["after"]
         assert step["input"]["text"] == "A blue rectangle."
         assert "quote" not in step["output"]["checks"][0]
         assert "private-fact-1" in script.calls[-1].prompt
@@ -326,7 +314,7 @@ def test_stop_debug_job_blocks_further_steps_and_concurrent_trials(client, model
         assert stop["state"] == "stopping"
     finally:
         model.release.set()
-    assert "result" not in _wait(client, job["id"], "stopped")
+    assert "result" not in editor.finished(client, job["id"], "stopped", url=API + "/debug")
     assert [r.operation for r in model.calls] == ["solve"]
 
 

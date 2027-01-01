@@ -109,12 +109,13 @@ type Comparison = Pick<Choice, 'sample_id' | 'question' | 'kind'> & {
   source: 'checkpoint' | 'generated' | null
 }
 
-export type Trial = TrialInput & {
-  version: string
+export type EditorJob<Result> = {
   id: string
   state: 'running' | 'completed' | 'error' | 'stopping' | 'stopped'
   stage: string
   attempt: number
-  result?: Comparison
+  result?: Result
   error?: string
 }
+
+export type Trial = TrialInput & EditorJob<Comparison> & { version: string }

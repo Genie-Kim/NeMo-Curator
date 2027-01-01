@@ -9,12 +9,11 @@ from threading import Event
 
 from pydantic import ValidationError
 
-from ..backend import Backend, BackendError, EndpointError
+from ..backend import Backend, BackendError, EndpointError, Request
 from ..conditioning import check_conditions, leaks_reference
 from ..config import PipelineSettings
 from ..models import Job
 from ..quality.policies import check_candidate
-from ..quality.repair import normalize_answer, repair_trigger
 from ..recipe import (
     Caption,
     ConditionReview,
@@ -162,26 +161,8 @@ class Generator:
             step = {"id": node.id}
             if "nodes" in record:
                 record["nodes"].append(step)
-            if node.op in {"normalize-answer", "retry-solve"}:
-                sample = inputs.job.sample
-                if node.op == "normalize-answer":
-                    answer = normalize_answer(sample.question, candidate.answer)
-                    trigger = "numeric_format" if answer != candidate.answer else None
-                else:
-                    trigger = repair_trigger(
-                        sample.question, candidate, len(inputs.images), sample.requires_both
-                    )
-                step["applied"] = bool(trigger)
-                if not trigger:
-                    report(node.id, attempt)
-                    with debug.trace(node, record, feedback) if debug else nullcontext() as trace:
-                        step["candidate"] = record["candidate"]
-                        if trace:
-                            trace.output = step["candidate"]
-                    continue
-                step["trigger"] = trigger
-
-            if NODES[node.op].kind == "check":
+            spec = NODES[node.op]
+            if spec.kind == "check":
                 report("check", attempt)
                 with debug.trace(node, record, feedback) if debug else nullcontext() as trace:
                     reason = self._check(candidate, inputs.job, record)
@@ -189,34 +170,37 @@ class Generator:
                         trace.output = {"passed": reason is None}
                 state.checked = True
             else:
-                stage = node.id
-                if stage == "normalize-answer":
-                    request = None
-                elif stage == "retry-solve":
-                    request = inputs.retry(trigger)
+                if spec.kind in {"normalize", "retry"}:
+                    trigger, operation = inputs.repair(node.op, candidate)
+                    step["applied"] = trigger is not None
+                    if trigger:
+                        step["trigger"] = trigger
                 elif candidate is None:
-                    request = inputs.generate(
-                        stage,
+                    operation = inputs.generate(
+                        node.id,
                         attempt=attempt,
                         feedback=feedback,
                         include_reference=self.settings.conditioning == "reference",
                     )
                 else:
-                    request = inputs.downstream(node, candidate)
-                report(stage, attempt)
+                    operation = inputs.downstream(node, candidate)
+                report(node.id, attempt)
+                prompt = operation.prompt if isinstance(operation, Request) else None
                 with (
-                    debug.trace(node, record, feedback, request.prompt if request else None)
-                    if debug
-                    else nullcontext() as trace
+                    debug.trace(node, record, feedback, prompt) if debug else nullcontext() as trace
                 ):
-                    if request is None:
-                        result = candidate.model_copy(update={"answer": answer})
+                    if isinstance(operation, Request):
+                        result = operation.schema.model_validate(self.backend.generate(operation))
                     else:
-                        result = request.schema.model_validate(self.backend.generate(request))
+                        result = operation
                     output = result.model_dump()
                     if trace:
                         trace.output = output
                 if isinstance(result, Solution | Caption):
+                    step["candidate"] = output
+                    # A skipped repair exposes its input for debugging without a new revision.
+                    if step.get("applied") is False:
+                        continue
                     state.candidate = result
                     state.checked = False
                     state.reviewed = frozenset()
@@ -233,7 +217,7 @@ class Generator:
                     # A review of an earlier draft cannot certify the rewritten text.
                     for key in ("review", "condition_review", "chars"):
                         record.pop(key, None)
-                    step["candidate"] = record["candidate"] = output
+                    record["candidate"] = output
                     continue
                 if isinstance(result, ConditionReview):
                     step["condition_review"] = record["condition_review"] = output
@@ -242,7 +226,7 @@ class Generator:
                     )
                 else:
                     step["review"] = output
-                    if not NODES[node.op].repeated:
+                    if not spec.repeated:
                         record["review"] = step["review"]
                     reason = _review_failure(result)
                 if not reason:

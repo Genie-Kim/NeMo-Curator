@@ -225,35 +225,57 @@ test('show the latest unsuccessful run without labeling a rejected candidate as 
   await expect(button(panel, '버전 관리')).toHaveCount(0)
 })
 
+const unchanged = {
+  ...job,
+  state: 'completed',
+  result: {
+    trials: [
+      {
+        name: 'baseline',
+        action: 'baseline',
+        placement: 'off',
+        total: 6,
+        accepted: 6,
+        score: 1,
+        calls: 12,
+      },
+    ],
+    outcome: 'unchanged',
+    decision: { action: 'stop', reason: '모든 샘플이 통과했습니다.' },
+    candidate: null,
+    version: null,
+    calls_used: 13,
+  },
+}
+
+test('reconnecting to a different job does not attach it to the current draft', async ({ page }) => {
+  let started = false
+  await page.route('**/rsi**', (route) => {
+    const request = route.request()
+    if (request.url().endsWith('/rsi-plan'))
+      return route.fulfill({ json: { target: 'solve', full_search_max_calls: 60, max_calls: 66 } })
+    if (request.method() === 'POST') {
+      started = true
+      return route.fulfill({ status: 202, json: job })
+    }
+    if (request.url().endsWith('/rsi/example'))
+      return route.fulfill({ status: 404, json: { error: '이전 작업이 없습니다.' } })
+    if (!started) return route.fulfill({ body: 'null', contentType: 'application/json' })
+    return route.fulfill({ json: { ...unchanged, id: 'different' } })
+  })
+  const { editor, panel } = await open(page)
+  await button(editor, 'AI로 최적화').click()
+  await button(panel, '최적화 실행').click()
+  await expect(panel.getByRole('alert')).toContainText('이전 작업이 없습니다.')
+  await button(panel, '상태 다시 확인').click()
+  await expect(panel).toContainText('서버에 남아 있는 최근 최적화 결과입니다.')
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+})
+
 test('the agent can keep the baseline without testing or saving a new version', async ({
   page,
 }) => {
-  await page.route('**/rsi', (route) =>
-    route.fulfill({
-      json: {
-        ...job,
-        state: 'completed',
-        result: {
-          trials: [
-            {
-              name: 'baseline',
-              action: 'baseline',
-              placement: 'off',
-              total: 6,
-              accepted: 6,
-              score: 1,
-              calls: 12,
-            },
-          ],
-          outcome: 'unchanged',
-          decision: { action: 'stop', reason: '모든 샘플이 통과했습니다.' },
-          candidate: null,
-          version: null,
-          calls_used: 13,
-        },
-      },
-    }),
-  )
+  await page.route('**/rsi', (route) => route.fulfill({ json: unchanged }))
   const { editor, panel } = await open(page)
   await button(editor, 'AI로 최적화').click()
   await expect(panel).toContainText('초안 유지를 선택했습니다. 모든 샘플이 통과했습니다.')

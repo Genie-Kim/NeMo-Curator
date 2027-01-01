@@ -1,7 +1,6 @@
 """Exercise the complete rollout lifecycle through the offline monitor API."""
 
 import json
-import time
 
 import pytest
 
@@ -142,13 +141,8 @@ def test_saved_rollout_produces_one_training_row_and_reusable_checkpoint(client,
     post(client, "/activate", dict(name="rank", expected_active="base"))
     assert CRITERION not in client.get("/api/overview").text
     post(client, "/start", dict(name="best", limit=1), 202)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        run = checked(client.get(API + "?run=best"))["run"]
-        if run["state"] in {"completed", "error"}:
-            break
-        time.sleep(0.02)
-    assert run["state"] == "completed" and run["total"] == run["counts"]["accepted"] == 1
+    run = editor.completed_run(client, "best")
+    assert run["total"] == run["counts"]["accepted"] == 1
     assert run["config"]["pipeline"]["rollouts"] == saved["settings"]["pipeline"]["rollouts"]
     path = API + "/runs/best"
     detail = client.get(path + "/jobs/1").raise_for_status().json()

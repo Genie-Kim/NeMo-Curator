@@ -1,5 +1,6 @@
 """Dataset editor mutations, isolated previews and draft pipeline optimization."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -11,8 +12,8 @@ from ..backend import BackendError
 from ..datasets import Dataset
 from ..optimizer.engine import SearchSettings
 from ..optimizer.rsi import PipelineError, PipelineExperiment
-from ..pipeline.debug_cache import RecipePath, job_key
-from ..recipes.versions import Registry, named_path
+from ..pipeline.debug_cache import RecipePath, Trace, job_key
+from ..pipeline.inference import Reporter
 from . import debugger, recipes, trials
 from .controller import ConflictError, backend_issue
 from .debug_cache import TraceCache
@@ -43,6 +44,13 @@ class Optimize(Mutation):
     learn: int = Field(default=6, ge=1)
     test: int = Field(default=3, ge=1)
     name: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+@dataclass(frozen=True)
+class _Result:
+    data: dict
+    trace: Trace | None = None
+    pin: str | None = None
 
 
 @dataclass
@@ -96,7 +104,7 @@ class Editor:
             activate = Activate.model_validate_json(body)
             return recipes.activate(ds, activate.name, activate.expected_active)
         if action == "trials":
-            return self._start(ds, Preview.model_validate_json(body))
+            return self._preview(ds, Preview.model_validate_json(body))
         if action in {"rsi", "rsi-plan"}:
             request = Optimize.model_validate_json(body)
             try:
@@ -112,7 +120,7 @@ class Editor:
                 cache = self._caches.setdefault(ds.root, TraceCache())
             session = debugger.Session.prepare(ds, request, cache, action)
             if isinstance(request, debugger.Execute):
-                return self._debug(ds, session, request, cache)
+                return self._debug(ds, session, request)
             return session.response
         raise ValueError("Unknown editor action")
 
@@ -136,98 +144,93 @@ class Editor:
         )
         if plan_only:
             return experiment.execute(request.name, plan_only=True)
-        name = request.name
-        if not name or name.casefold() == "base":
-            raise ValueError("An experiment name other than base is required")
-        if (
-            named_path(ds.experiments, name).exists()
-            or named_path(Registry(ds).versions, name).exists()
-        ):
-            raise ConflictError("이미 사용 중인 실험 또는 버전 이름입니다. 새 이름을 지정하세요.")
+        experiment.experiment_path(request.name)
         if issue := backend_issue(config.pipeline.backend):
             raise ConflictError(issue)
-        info = dict(
-            id=uuid4().hex,
-            state="running",
-            stage="loading",
-            attempt=0,
+
+        def execute(stop, report):
+            return _Result(experiment.execute(request.name, stop=stop, report=report))
+
+        return self._launch(
+            "rsi",
+            ds,
+            request.draft,
+            execute,
             version=request.draft.version,
-            name=name,
+            name=request.name,
             learn=request.learn,
             test=request.test,
         )
-        job = _EditorJob(info, request.draft.revision)
 
-        def execute(report):
-            return experiment.execute(name, stop=job.stop, report=report), None, None
-
-        with self._lock:
-            self._check_busy(ds)
-            return self._launch("rsi", ds, job, execute)
-
-    def _debug(self, ds, session, request, cache):
+    def _debug(self, ds: Dataset, session: debugger.Session, request: debugger.Execute):
         plan = session.plan(request.mode)
-        info = dict(id=uuid4().hex, state="running", stage="loading", attempt=0)
-        job = _EditorJob(info, request.draft.revision)
 
-        def execute(report):
-            result, trace = session.run(plan, job.stop, report)
-            return result, trace, session.pin
+        def execute(stop, report):
+            result, trace = session.run(plan, stop, report)
+            return _Result(result, trace, session.pin)
 
-        with self._lock:
-            self._check_busy(ds)
-            return self._launch("debug", ds, job, execute, cache)
+        return self._launch("debug", ds, request.draft, execute)
 
-    def _start(self, ds: Dataset, preview: Preview) -> dict:
+    def _preview(self, ds: Dataset, preview: Preview) -> dict:
         config, prompts = recipes.validated(ds, preview.draft)
         if issue := backend_issue(config.pipeline.backend):
             raise ConflictError(issue)
         args = preview.model_dump(exclude={"draft", "reuse"})
         args["version"] = preview.draft.version
-        info = dict(id=uuid4().hex, state="running", stage="loading", attempt=0, **args)
-        job = _EditorJob(info, preview.draft.revision)
+
+        def execute(stop, report):
+            trace = None
+
+            def capture(target, plan):
+                nonlocal trace
+                path = RecipePath.for_job(target, config.model_dump(mode="json"), prompts.templates)
+                key = job_key(preview.run, preview.job_id, target)
+                _, trace = path.collect(target, key, plan.events)
+
+            result = trials.compare(
+                ds, config, prompts, **args, stop=stop, report=report, capture=capture
+            )
+            return _Result(result, trace)
+
+        return self._launch("trials", ds, preview.draft, execute, reuse=preview.reuse, **args)
+
+    def _launch(
+        self,
+        action: str,
+        ds: Dataset,
+        draft: recipes.Draft,
+        execute: Callable[[Event, Reporter], _Result],
+        *,
+        reuse: str | None = None,
+        **details,
+    ) -> dict:
+        """Check the shared slot and replace the last job of this kind atomically."""
+        info = dict(id=uuid4().hex, state="running", stage="loading", attempt=0, **details)
+        job = _EditorJob(info, draft.revision)
         with self._lock:
             self._check_busy(ds)
-            previous = self._jobs["trials"].get(ds.root)
-            baseline = job.reuse_baseline(previous, preview.reuse) if preview.reuse else None
-            cache = self._caches.setdefault(ds.root, TraceCache())
+            jobs = self._jobs[action]
+            baseline = job.reuse_baseline(jobs.get(ds.root), reuse) if reuse else None
+            job.thread = Thread(
+                target=self._perform,
+                args=(action, ds.root, job, execute, baseline),
+                name=f"editor-{action}",
+            )
+            job.thread.start()
+            jobs[ds.root] = job
+            return job.info.copy()
 
-            def execute(report):
-                trace = None
-
-                def capture(target, plan):
-                    nonlocal trace
-                    path = RecipePath.for_job(
-                        target, config.model_dump(mode="json"), prompts.templates
-                    )
-                    key = job_key(preview.run, preview.job_id, target)
-                    _, trace = path.collect(target, key, plan.events)
-
-                result = trials.compare(
-                    ds, config, prompts, **args, stop=job.stop, report=report, capture=capture
-                )
-                if baseline and not (result["before"] and result["before"]["text"]):
-                    result.update(before=baseline, source="generated")
-                return result, trace, None
-
-            return self._launch("trials", ds, job, execute, cache)
-
-    def _launch(self, action, ds, job, execute, cache=None):
-        job.thread = Thread(
-            target=self._perform, args=(job, execute, cache), name=f"editor-{action}"
-        )
-        job.thread.start()
-        self._jobs[action][ds.root] = job
-        return job.info.copy()
-
-    def _perform(self, job, execute, cache):
+    def _perform(self, action, root, job, execute, baseline):
         def report(stage, attempt):
             with self._lock:
                 job.info.update(stage=stage, attempt=attempt)
 
+        result = None
         try:
-            result, trace, pin = execute(report)
-            outcome = dict(state="completed", result=result)
+            result = execute(job.stop, report)
+            if baseline and not (result.data["before"] and result.data["before"]["text"]):
+                result.data.update(before=baseline, source="generated")
+            outcome = dict(state="completed", result=result.data)
         except (ConflictError, PipelineError) as exc:
             outcome = dict(state="error", error=str(exc))
         except InterruptedError:
@@ -245,12 +248,12 @@ class Editor:
             )
         with self._lock:
             # A stop request may have arrived after a version was already saved.
-            published = cache is None and outcome.get("result", {}).get("version")
+            published = action == "rsi" and outcome.get("result", {}).get("version")
             if job.info["state"] == "stopping" and not published:
                 job.info.update(state="stopped")
             else:
-                if cache is not None and outcome["state"] == "completed":
-                    cache.save(trace, pin)
+                if result and result.trace and outcome["state"] == "completed":
+                    self._caches.setdefault(root, TraceCache()).save(result.trace, result.pin)
                 job.info.update(outcome)
 
     def status(self, ds: Dataset, action: str, token: str | None = None, *, stop: bool = False):

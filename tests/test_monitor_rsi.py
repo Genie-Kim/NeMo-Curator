@@ -1,11 +1,12 @@
 """Run the optimizer on an unsaved editor recipe through the monitor HTTP API."""
 
-import time
 from contextlib import nullcontext
+from threading import Event
 
 import pytest
 
-from vlm_curator.optimizer import rsi
+from vlm_curator.pipeline import runner
+from vlm_curator.recipes.versions import Registry
 
 pytest.importorskip("starlette")
 import test_monitor_editor as editor  # noqa: E402
@@ -16,15 +17,7 @@ ds, client, model = editor.ds, editor.client, editor.model
 
 
 def _finish(client, job, expected="completed"):
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        status = checked(client.get(API + "/rsi/" + job["id"]))
-        if status["state"] not in {"running", "stopping"}:
-            assert status["state"] == expected, status
-            assert checked(client.get(API + "/rsi")) == status
-            return status
-        time.sleep(0.01)
-    pytest.fail("RSI job did not settle")
+    return editor.finished(client, job["id"], expected, url=API + "/rsi")
 
 
 def test_plan_and_execute_draft_without_activating(client, ds, monkeypatch):
@@ -32,7 +25,7 @@ def test_plan_and_execute_draft_without_activating(client, ds, monkeypatch):
     write_rows(ds, "holdout", 3)
     ds.optimizer_path.write_text("max_calls = 77\nseed = 17\n")
     backend = Script()
-    monkeypatch.setattr(rsi, "open_backend", lambda _: nullcontext(backend))
+    monkeypatch.setattr(runner, "_provider", lambda _: nullcontext(backend))
     payload = dict(draft=draft(client))
     assert checked(client.get(API + "/rsi")) is None
     plan = post(client, "/rsi-plan", payload)
@@ -61,7 +54,7 @@ def test_plan_and_execute_draft_without_activating(client, ds, monkeypatch):
 def test_progress_stop_and_single_editor_slot(client, ds, model, monkeypatch):
     write_rows(ds, "dev", 1)
     write_rows(ds, "holdout", 1)
-    monkeypatch.setattr(rsi, "open_backend", lambda _: nullcontext(model))
+    monkeypatch.setattr(runner, "_provider", lambda _: nullcontext(model))
     body = dict(draft=draft(client), name="rsi-job", learn=1, test=1)
     model.release.clear()
     try:
@@ -85,6 +78,37 @@ def test_progress_stop_and_single_editor_slot(client, ds, model, monkeypatch):
     retry = post(client, "/rsi", dict(body, name="retry"), 202)
     checked(client.get(API + path), 404)
     assert _finish(client, retry, "error")["error"]
+
+
+def test_late_stop_preserves_published_version_and_preview_cache(client, ds, monkeypatch):
+    """A stop arriving after publication must not hide the saved version from the UI."""
+    write_rows(ds, "dev", 6)
+    write_rows(ds, "holdout", 3)
+    sample = preview(client)
+    trial = post(client, "/trials", sample, 202)
+    editor.finished(client, trial["id"])
+    selected = dict(sample, node="judge_solution")
+    before = post(client, "/debug/inspect", selected)
+    assert before["source"] == "trial" and before["cache"]
+
+    monkeypatch.setattr(runner, "_provider", lambda _: nullcontext(Script()))
+    publish = Registry.publish
+    published, release = Event(), Event()
+
+    def publish_and_wait(*args, **kwargs):
+        publish(*args, **kwargs)
+        published.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(Registry, "publish", publish_and_wait)
+    try:
+        job = post(client, "/rsi", dict(draft=sample["draft"], name="saved"), 202)
+        assert published.wait(5)
+        post(client, "/rsi/" + job["id"] + "/stop", {})
+    finally:
+        release.set()
+    assert _finish(client, job)["result"]["version"] == "saved"
+    assert post(client, "/debug/inspect", selected) == before
 
 
 def test_validate_controls_before_execution(client, ds):

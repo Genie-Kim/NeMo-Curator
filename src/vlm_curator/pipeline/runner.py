@@ -2,7 +2,7 @@
 
 import sqlite3
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
@@ -47,7 +47,7 @@ class _NodeBackends:
 
 
 @contextmanager
-def open_backend(config: Config):
+def open_backend(config: Config, *, extra_operations: Iterable[str] = ()):
     """Share one client per configured operation across workers and retries."""
     with ExitStack() as stack:
         default = stack.enter_context(_provider(config))
@@ -55,6 +55,7 @@ def open_backend(config: Config):
         variants = dict(config.pipeline.node_models)
         if workflow := config.pipeline.workflow:
             active = {node.id for node in workflow.nodes}
+            active.update(extra_operations)
             variants = {op: model for op, model in variants.items() if op in active}
             variants.update({n.id: n.model for n in workflow.nodes if n.model is not None})
         for operation, model in variants.items():

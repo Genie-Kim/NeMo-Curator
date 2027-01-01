@@ -8,7 +8,7 @@ from pathlib import Path
 from vlm_curator.datasets import Dataset, create
 from vlm_curator.datasets.scaffold import pipeline_toml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "examples/natural"
 # Two diagrams, two documents and two image pairs for search, one of each for testing.
 SPLITS = {

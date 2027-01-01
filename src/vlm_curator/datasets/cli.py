@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from ..optimizer.engine import Experiment, SearchSettings
+from ..optimizer import Experiment, PipelineExperiment, SearchSettings
 from ..pipeline.runner import run, show_progress, validate
 from ..recipes.snapshots import frozen_settings, revision
 from ..recipes.versions import Registry, named_path
@@ -51,41 +51,34 @@ def register(commands, positive) -> None:
         "optimize", help="search teacher prompts on dev and verify on holdout"
     )
     rsi = commands.add_parser("rsi", help="optimize a pipeline with two agent-guided probes")
-    rsi.add_argument("root", type=Path)
-    rsi.add_argument("--version", help="start from this version instead of the active recipe")
     rsi.add_argument("--learn", type=positive, default=6, help="distinct dev samples")
     rsi.add_argument("--test", type=positive, default=3, help="reserved holdout samples")
-    rsi.add_argument("--max-calls", type=positive)
-    rsi.add_argument("--seed", type=int)
-    rsi.add_argument("--name", help="experiment and potential inactive version name")
-    rsi.add_argument("--plan", action="store_true", help="check sample counts and call budget")
     rsi.add_argument(
         "--audit-finalist",
         action="store_true",
         help="also compare a non-improving finalist once on holdout, never promote it",
     )
-    for action in (check, generate, optimize):
+    for action in (check, generate, optimize, rsi):
         action.add_argument("root", type=Path)
         action.add_argument("--version", help="default: active workflow version")
+    for action in (check, generate, optimize):
         action.add_argument("--profile", help="restrict to a named language and length profile")
     generate.add_argument("--name", required=True, help="run directory name under runs/")
     generate.add_argument("--limit", type=positive)
     generate.add_argument("--workers", type=positive)
     generate.add_argument("--resume", action="store_true")
-    optimize.add_argument("--name", help="new experiment and potential version name")
+    for action in (optimize, rsi):
+        action.add_argument("--name", help="experiment and potential inactive version name")
+        action.add_argument("--plan", action="store_true", help="estimate calls without inference")
+        action.add_argument("--max-calls", type=positive)
+        action.add_argument("--seed", type=int)
     optimize.add_argument("--target", choices=("solve", "caption"), required=True)
-    optimize.add_argument(
-        "--plan", action="store_true", help="show a call budget estimate without inference"
-    )
-    for key in ("generations", "population", "max-calls", "repeats"):
+    for key in ("generations", "population", "repeats"):
         optimize.add_argument("--" + key, type=positive)
-    optimize.add_argument("--seed", type=int)
 
 
 def dispatch(args: argparse.Namespace) -> dict:
     if args.command == "rsi":
-        from ..optimizer.rsi import PipelineExperiment
-
         ds = Dataset(args.root)
         settings = SearchSettings.load(ds.optimizer_path, seed=args.seed, max_calls=args.max_calls)
         experiment = PipelineExperiment(

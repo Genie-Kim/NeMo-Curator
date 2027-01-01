@@ -1,6 +1,6 @@
 # 실제 AI 에이전트의 파이프라인 구조 최적화 실험
 
-2027-01-02 · [실행 방법과 설계](rsi-pipeline.md) · [실험 결과와 샘플별 답안 JSON](../examples/optimizer/rsi-luna.json) · [데이터 생성 코드](../examples/rsi_dataset.py)
+2027-01-02 · [실행 방법과 설계](rsi-pipeline.md) · [실험 결과와 샘플별 답안 JSON](../examples/optimizer/rsi-luna.json) · [데이터 생성 코드](../examples/optimizer/rsi_dataset.py)
 
 **에이전트가 규칙 검사 앞에 다듬기 노드를 추가했고, 이 구조가 학습과 테스트에서 모두 이겼다.** 학습 통과는 0/6에서 3/6, 테스트 통과는 0/3에서 1/3으로 늘었다. 새로 통과한 네 건은 모두 숫자에 붙은 기호나 단위를 정리한 경우다. 이 결과로 이미지 해석이나 수학 추론 능력의 향상까지 판단할 수는 없다.
 
@@ -54,6 +54,6 @@
 
 ## 기록 확인
 
-[보관한 요약](../examples/optimizer/rsi-luna.json)에 실제 제안, 선택 규칙, 노드 순서, 입력 해시, 호출 수와 9건의 변경 전후 답을 담았다. 이 워크트리에는 `datasets/rsi-sft/experiments/luna-rsi-6x3/` 아래에 원본 `history.jsonl`, `result.json`, `calls.json`, 각 실행의 `audit.jsonl`도 남아 있다. 데이터셋 폴더는 Git에서 제외했다.
+[보관한 요약](../examples/optimizer/rsi-luna.json)에 실제 제안, 선택 규칙, 노드 순서, 입력 해시, 호출 수와 9건의 변경 전후 답을 담았다. 당시 `datasets/rsi-sft/experiments/luna-rsi-6x3/`에 기록한 원본 `history.jsonl`, `result.json`, `calls.json`과 각 실행의 `audit.jsonl`은 Git에서 제외한 로컬 실험 파일이다.
 
-실모델 실행 후 워크트리를 프로젝트의 공통 실행기 변경(`d4d0b82`)에 맞췄다. 별도 임시 데이터셋에서 기록된 응답 49개를 재생해 다섯 평가, 실험 이력, 호출 수, 선택한 그래프의 일치를 확인했다. 새 버전 형식이 더 많은 설정을 해시에 포함해 `baseline_sha256`만 바뀌었다. 입력과 검수 템플릿 해시는 동일하다. 재생은 호환성 확인이며 추가 실모델 실험으로 세지 않았다.
+실모델 실행 후 공통 실행기 변경(`d4d0b82`)을 적용했다. 별도 임시 데이터셋에서 기록된 응답 49개를 재생해 다섯 평가, 실험 이력, 호출 수, 선택한 그래프의 일치를 확인했다. 새 버전 형식이 더 많은 설정을 해시에 포함해 `baseline_sha256`만 바뀌었다. 입력과 검수 템플릿 해시는 동일하다. 재생은 호환성 확인이며 추가 실모델 실험으로 세지 않았다.

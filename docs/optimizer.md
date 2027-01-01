@@ -2,7 +2,7 @@
 
 [위키 홈](README.md) · [데이터셋 준비](datasets.md) · [프로필](profiles.md) · [CLI 버전 관리](versions.md) · [Luna 실험 기록](../examples/optimizer/luna.json)
 
-한 번에 한 데이터셋의 풀이 생성(`solve`) 또는 캡션 생성(`caption`) 지시문을 최적화한다. 프로젝트에 구현한 유전 알고리즘과 실패 지표 기반 Reflection을 사용한다. 기존 Codex, OpenAI 호환 서버, NVIDIA 연동을 그대로 사용할 수 있다.
+한 번에 한 데이터셋의 풀이 생성(`solve`) 또는 캡션 생성(`caption`) 지시문을 최적화한다. 파이프라인의 노드도 바꾸려면 [구조 최적화](rsi-pipeline.md)를 사용한다. `optimize`는 유전 알고리즘과 실패 지표 기반 Reflection을 사용한다. 기존 Codex, OpenAI 호환 서버, NVIDIA 연동을 그대로 사용할 수 있다.
 
 ## 1. 모델 호출 없이 비용 계획 확인
 

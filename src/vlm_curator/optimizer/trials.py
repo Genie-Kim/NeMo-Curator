@@ -1,6 +1,7 @@
 """One fixed judge and one first-pass attempt per task for all search trials."""
 
 from collections import Counter
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from threading import Event, Lock
@@ -11,13 +12,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..backend import Backend, BackendError, EndpointError, Request
 from ..config import Config, Endpoint
 from ..datasets.workspace import select_profile
-from ..models import Sample
+from ..pipeline.export import write_json
 from ..pipeline.manifest import digest
 from ..pipeline.runner import run, validate
+from ..pipeline.store import encode
 from ..recipe import Prompts, StandaloneReview
 from ..workflow.compiler import compile_plan
 from ..workflow.registry import Task
-from .evaluators import evaluate_many
+from .evaluators import Observer, evaluate_many
 
 Rating = Annotated[int, Field(strict=True, ge=0, le=4)]
 
@@ -74,6 +76,20 @@ class Meter:
             self.counts[request.operation] += 1
         return self.client.generate(request)
 
+    def record(self, root: Path, event: dict) -> None:
+        with (root / "history.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(encode({**event, "calls_used": self.used}) + "\n")
+
+
+@contextmanager
+def metered(client: Backend, maximum: int, root: Path):
+    """Persist usage on success, cancellation and provider errors alike."""
+    meter = Meter(client, maximum)
+    try:
+        yield meter
+    finally:
+        write_json(root / "calls.json", {"used": meter.used, "by_operation": meter.counts})
+
 
 def for_target(config: Config, target: Task, profile: str | None) -> Config:
     cfg = config.model_copy(deep=True)
@@ -97,17 +113,12 @@ def for_target(config: Config, target: Task, profile: str | None) -> Config:
     return cfg
 
 
-def snapshot(source: Path, destination: Path, target: Task, split: str) -> None:
-    """Freeze rows for paired trials. Evaluation outputs must not carry a train label."""
-    with source.open(encoding="utf-8-sig") as rows, destination.open("x", encoding="utf-8") as out:
-        for line in rows:
-            if not line.strip():
-                continue
-            sample = Sample.model_validate_json(line)
-            if target == "solve" and (sample.answer_only or sample.question is None):
-                continue
-            sample.split = split
-            out.write(sample.model_dump_json() + "\n")
+def with_guidance(base: Prompts, target: Task, key: str, instruction: str) -> Prompts:
+    """Change one teacher instruction on an isolated copy of the current recipe."""
+    result = deepcopy(base)
+    result.guidance.setdefault(target, {})[key] = instruction
+    result.set_guidance(result.guidance)
+    return result
 
 
 def scored(prompts: Prompts) -> Prompts:
@@ -130,7 +141,13 @@ class TrialSet:
         self.max_calls = repeats * self.jobs * calls
 
     def measure(
-        self, prompts: Prompts, output: Path, backend: Meter, *, stop: Event | None = None
+        self,
+        prompts: Prompts,
+        output: Path,
+        backend: Meter,
+        *,
+        stop: Event | None = None,
+        observe: Observer | None = None,
     ) -> dict:
         audits = []
         for i in range(self.repeats):
@@ -149,7 +166,7 @@ class TrialSet:
             if result["counts"].get("failed") or result["counts"].get("pending"):
                 raise BackendError(f"Incomplete evaluation in {path}. Check failed.jsonl")
             audits.append(path / "audit.jsonl")
-        metrics = evaluate_many(audits, target=self.target)
+        metrics = evaluate_many(audits, target=self.target, observe=observe)
         if metrics["total"] != self.jobs * self.repeats or metrics["incomplete"]:
             raise ValueError("Incomplete rubric evaluation")
         return metrics

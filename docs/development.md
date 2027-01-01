@@ -2,13 +2,29 @@
 
 [위키 홈](README.md) · [설계 배경](background.md) · [웹 서비스](monitor.md) · [파이프라인 편집](editor.md)
 
+## 빠른 검증
+
+저장소 루트에서 실행한다. Python 검사는 uv가 `uv.lock`에 맞춰 모니터 의존성까지 준비한다. 웹 의존성은 처음 실행하거나 잠금 파일을 변경했을 때 `npm --prefix web ci`로 설치한다.
+
+| 명령 | 확인하는 범위 |
+|---|---|
+| `make check` | Python 검사와 웹 타입 검사 |
+| `make check-python` | Ruff 검사, 포맷 확인, 전체 pytest와 위키 링크 검사 |
+| `make check-web` | 웹 빌드 결과를 덮어쓰지 않고 TypeScript 검사 |
+| `make check-rsi` | 구조 최적화, 편집기 API, SFT 수정 노드 테스트와 두 가지 오프라인 실험 |
+
+테스트는 고정 응답을 사용한다. 실제 브라우저에서 확인하려면 [격리된 데모 설정](monitor.md#5-개발-및-검증)을 따른다. 실행 전 유의 사항은 [저장소 작업 가이드](../AGENTS.md)에 정리했다.
+
 ## 변경할 곳 찾기
 
 | 대상 | 모듈 |
 |---|---|
 | 명령행 옵션과 실행 설정 | [cli.py](../src/vlm_curator/cli.py), [config.py](../src/vlm_curator/config.py), [local.toml](../configs/local.toml) |
 | 데이터셋 생성, 상태, 분할 중복 검사 | [datasets](../src/vlm_curator/datasets), [작업 공간 테스트](../tests/test_datasets.py) |
-| 최적화 계획, 후보 선택 | [engine.py](../src/vlm_curator/optimizer/engine.py), [search.py](../src/vlm_curator/optimizer/search.py) |
+| 프롬프트 최적화 계획, 후보 선택 | [engine.py](../src/vlm_curator/optimizer/engine.py), [search.py](../src/vlm_curator/optimizer/search.py) |
+| 두 최적화 방식의 공통 처리 | [원본 분리와 표본 선택](../src/vlm_curator/optimizer/workspace.py), [지시문 복사·호출 예산·고정 검수](../src/vlm_curator/optimizer/trials.py) |
+| 파이프라인 구조 최적화 | [실험 순서](../src/vlm_curator/optimizer/rsi.py), [허용한 편집](../src/vlm_curator/optimizer/pipeline_edits.py), [후보 비교와 채택](../src/vlm_curator/optimizer/rsi_trial.py), [회귀 테스트](../tests/test_pipeline_rsi.py) |
+| 숫자 답안 정리와 재생성 | [공개 조건 판별](../src/vlm_curator/quality/repair.py), [실행 테스트](../tests/test_sft_repair.py) |
 | 평가 척도와 제안 검증 | [evaluators](../src/vlm_curator/optimizer/evaluators), [strategies](../src/vlm_curator/optimizer/strategies), [통합 테스트](../tests/test_optimizer.py) |
 | 입력 데이터 규격과 이미지 처리 | [models.py](../src/vlm_curator/models.py), [media.py](../src/vlm_curator/pipeline/media.py) |
 | 대량 전처리와 후처리 | [입력 스트림](../src/vlm_curator/pipeline/inputs.py), [배치 설정](../src/vlm_curator/curation/settings.py), [NeMo CPU](../src/vlm_curator/curation/nemo.py), [GPU 중복 제거](../src/vlm_curator/curation/gpu.py), [출력 정제와 샤드](../src/vlm_curator/curation/output.py), [웹 편집기](../web/src/CurationEditor.tsx) |
@@ -29,6 +45,7 @@
 | 모델 호출과 노드별 설정 | [OpenAI 호환](../src/vlm_curator/backend.py), [Codex](../src/vlm_curator/codex.py), [NVIDIA](../src/vlm_curator/nvidia.py), [노드 설정 테스트](../tests/test_node_models.py) |
 | 모니터링과 웹 실행 제어 | [단계 기록](../src/vlm_curator/pipeline/telemetry.py), [HTTP API](../src/vlm_curator/monitor/app.py), [실행 제어](../src/vlm_curator/monitor/controller.py), [프런트엔드](../web/src) |
 | 노드 편집과 버전 전환 | [편집기](../web/src/PipelineEditor.tsx), [입력 항목](../web/src/node), [초안 검증](../src/vlm_curator/monitor/recipes.py), [버전 테스트](../tests/test_recipe_versions.py) |
+| 웹 편집기 작업과 상태 조회 | [작업 시작·중지](../src/vlm_curator/monitor/editor.py), [브라우저 공통 처리](../web/src/editor-jobs.ts), [RSI 화면](../web/src/RsiDialog.tsx), [API 테스트](../tests/test_monitor_rsi.py), [브라우저 테스트](../web/tests/rsi.spec.ts) |
 | 단일 샘플 비교 | [테스트 제어](../src/vlm_curator/monitor/editor.py), [실행과 비교](../src/vlm_curator/monitor/trials.py), [HTTP 테스트](../tests/test_monitor_editor.py) |
 | 노드 디버깅 | [실행 범위와 기록](../src/vlm_curator/pipeline/debug.py), [입력 선택과 실행](../src/vlm_curator/monitor/debugger.py), [캐시](../src/vlm_curator/pipeline/debug_cache.py), [API 테스트](../tests/test_monitor_debug.py), [웹 테스트](../web/tests/debug.spec.ts) |
 | 동시성, 재개와 체크포인트 | [runner.py](../src/vlm_curator/pipeline/runner.py), [store.py](../src/vlm_curator/pipeline/store.py) |
@@ -71,14 +88,14 @@
 
 [자동 최적화](optimizer.md)의 `propose` 요청에는 이미지가 없다. 새 제안 방식은 [Proposer](../src/vlm_curator/optimizer/search.py)의 호출 규약에 맞춰 `Experiment.execute(proposer=...)`에 전달한다. 제안 요청에 검수 사유 원문이나 비공개 입력을 넣지 않는다. 전달받은 백엔드로 모델을 호출해야 예산에 반영된다. 외부 탐색 도구와 연결해도 채점과 버전 등록 조건은 유지한다.
 
+[구조 최적화](rsi-pipeline.md)는 CLI와 웹에서 같은 `PipelineExperiment`를 실행한다. `pipeline_edits`는 허용된 편집을 CLI의 `steps_workflow`로 변환한다. `TrialRunner`는 감사 파일을 채점하면서 원본별 통과 여부와 수정 노드 도달·적용 여부를 함께 집계한다. `dev`에서 후보를 확정한 뒤 `holdout`에서 기준판과 비교한다. 새 선택 노드를 추가할 때는 허용 목록과 배치, 호출 상한, 노드별 모델 설정, 채택 기준, 화면과 테스트를 함께 확인한다.
+
 ## 테스트와 배포
 
 ```sh
-uv run --extra monitor pytest -q
-uv run ruff check src tests examples
-uv run ruff format --check src tests examples
-uv run --extra designer pytest -q tests/test_nvidia.py
 npm --prefix web ci
+make check
+uv run --frozen --extra designer pytest -q tests/test_nvidia.py
 npm --prefix web run build
 uv build --wheel
 ```

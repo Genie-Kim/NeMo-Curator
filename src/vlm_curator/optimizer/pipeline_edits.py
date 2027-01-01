@@ -1,16 +1,15 @@
 """One optional repair node, a generator addendum and an agent's decision to stop."""
 
 import json
-from copy import deepcopy
-from itertools import pairwise
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from ..backend import Backend, Request
 from ..config import Config
-from ..workflow import Workflow, WorkflowNode, resolve_workflow
+from ..workflow import default_workflow, resolve_workflow, steps_workflow
 from ..workflow.registry import Task
+from .workspace import PipelineError
 
 BEFORE = "before_check"
 AFTER = "after_check"
@@ -19,10 +18,6 @@ _REWRITE = (
     "spatial relationships. Correct any unsupported claim and preserve accurate details. "
     "Keep the requested answer format and language. Make the supporting evidence concise."
 )
-
-
-class PipelineError(ValueError):
-    """Safe for the monitor. Never interpolate raw input, model responses or paths."""
 
 
 class _Response(BaseModel):
@@ -52,14 +47,8 @@ def placement(config: Config, target: Task) -> str:
         )
     nodes = resolve_workflow(settings).paths().get(target, [])
     ops = [n.op for n in nodes]
-    required = [
-        target,
-        f"check-{target}",
-        "judge_solution" if target == "solve" else "judge_caption",
-    ]
-    if target == "caption" and settings.conditioning == "reference":
-        required.append("judge_conditions")
-    if ops == required:
+    required = [n.op for n in default_workflow(settings).paths().get(target, [])]
+    if required and ops == required:
         return "off"
     choices = {BEFORE: ("rewrite", 1), AFTER: ("rewrite", 2)}
     if target == "solve":
@@ -76,25 +65,23 @@ def placement(config: Config, target: Task) -> str:
 def rewire(config: Config, target: Task, action: str) -> Config:
     """Replace one optional stage. Preserve the required checks and the judge."""
     current = placement(config, target)
-    graph = resolve_workflow(config.pipeline)
-    path = graph.paths()[target]
-    nodes = [n for n in path if n.op not in OPTIONAL]
+    path = resolve_workflow(config.pipeline).paths()[target]
+    steps = [n.op for n in path if n.op not in OPTIONAL]
     if action in (BEFORE, AFTER):
         rewrite = next((n for n in path if n.op == "rewrite"), None)
-        node = rewrite or WorkflowNode(id="rewrite-1", op="rewrite", x=0, y=0, prompt=_REWRITE)
-        nodes.insert(1 if action == BEFORE else 2, node)
+        # Reuse custom instructions, IDs and model overrides when moving a rewrite.
+        node = (
+            rewrite.model_dump(exclude={"x", "y"})
+            if rewrite
+            else {"op": "rewrite", "prompt": _REWRITE}
+        )
+        steps.insert(1 if action == BEFORE else 2, node)
     elif target == "solve" and action in SOLVE_NODES:
-        op = SOLVE_NODES[action]
-        nodes.insert(1, WorkflowNode(id=op, op=op, x=0, y=0))
+        steps.insert(1, SOLVE_NODES[action])
     elif action != "remove" or current == "off":
         raise PipelineError("지원하지 않는 구조 변경입니다.")
-    anchors = {n.id: n for n in graph.nodes}
-    ordered = [anchors["loading"], *nodes, anchors["exporting"]]
-    changed = deepcopy(config)
-    changed.pipeline.workflow = Workflow(
-        nodes=[node.model_copy(update={"x": i * 230, "y": 0}) for i, node in enumerate(ordered)],
-        edges=[{"source": left.id, "target": right.id} for left, right in pairwise(ordered)],
-    )
+    changed = config.model_copy(deep=True)
+    changed.pipeline.workflow = steps_workflow(steps)
     return changed
 
 
@@ -141,11 +128,12 @@ def decide(
             allow_nan=False,
         )
     )
+    operation = "rsi_reflect" if reflect else "rsi_propose"
     if log:
-        log(operation="rsi_reflect" if reflect else "rsi_propose", allowed=actions, prompt=prompt)
+        log(operation=operation, allowed=actions, prompt=prompt)
     request = Request(
         role="teacher",
-        operation="rsi_reflect" if reflect else "rsi_propose",
+        operation=operation,
         images=(),
         schema=schema,
         prompt=prompt,

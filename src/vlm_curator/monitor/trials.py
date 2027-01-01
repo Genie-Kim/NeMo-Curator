@@ -25,6 +25,7 @@ from ..pipeline.media import identify
 from ..pipeline.reader import saved_job, snapshot
 from ..recipe import Prompts
 from ..recipes.versions import Registry, named_path
+from ..workflow.registry import node_spec
 from . import queries, recipes
 
 # Train selections live for the monitor process, just like the in-memory trial.
@@ -148,17 +149,19 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
     attempts = result.get("attempts", [])
     pipeline = config["pipeline"]
     teacher = config["teacher"]
-    builtins = pipeline.get("node_models", {})
-    models = [builtins.get(job.task, teacher)["model"]]
+    overrides = dict(pipeline.get("node_models", {}))
+    models = [overrides.get(job.task, teacher)["model"]]
     text = ""
     if attempts and (candidate := attempts[-1].get("candidate")):
         workflow = pipeline.get("workflow") or {}
-        overrides = {n["id"]: n.get("model") or teacher for n in workflow.get("nodes", [])}
+        overrides.update({n["id"]: n["model"] for n in workflow.get("nodes", []) if n.get("model")})
         for node in attempts[-1].get("nodes", []):
-            if node["id"].startswith("rewrite-") and node.get("candidate"):
-                models.append(overrides[node["id"]]["model"])
-            elif node["id"] == "retry-solve" and node.get("applied"):
-                models.append(builtins.get("retry-solve", teacher)["model"])
+            key = node["id"]
+            # A skipped repair copies the candidate without calling the teacher.
+            if key == job.task or not node.get("applied", node.get("candidate")):
+                continue
+            if node_spec(key).role == "teacher":
+                models.append(overrides.get(key, teacher)["model"])
         text = preview_text(job, candidate)
     return {
         "status": result["status"],

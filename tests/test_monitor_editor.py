@@ -121,16 +121,29 @@ def preview(client, **params):
     )
 
 
-def finished(client, token, state="completed"):
+def finished(client, token, state="completed", *, url=API + "/trials"):
+    """Wait for an editor job and verify its latest-job endpoint when available."""
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        status = checked(client.get(API + "/trials/" + token))
+        status = checked(client.get(url + "/" + token))
         if status["state"] not in {"running", "stopping"}:
             assert status["state"] == state, status
-            assert checked(client.get(API + "/trials")) == status
+            if not url.endswith("/debug"):
+                assert checked(client.get(url)) == status
             return status
         time.sleep(0.01)
-    pytest.fail(f"Trial did not settle: {status}")
+    pytest.fail(f"{url} did not settle: {status}")
+
+
+def completed_run(client, name):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run = checked(client.get(API, params={"run": name}))["run"]
+        if run["state"] not in {"starting", "running", "stopping"}:
+            assert run["state"] == "completed", run
+            return run
+        time.sleep(0.02)
+    pytest.fail(f"{name} did not settle: {run}")
 
 
 def test_registry_matches_cli_node_and_rubric_contracts(client, capsys):
@@ -172,13 +185,8 @@ def test_experiment_can_run_without_review_but_has_no_training_exports(client, d
     saved = post(client, "/versions", dict(name="draft", draft=payload["draft"]))
     assert saved["quality_mode"] == "experiment"
     post(client, "/start", dict(name="trial", version="draft", limit=1), 202)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        run = checked(client.get(API + "?run=trial"))["run"]
-        if run["state"] in {"completed", "error"}:
-            break
-        time.sleep(0.02)
-    assert run["state"] == "completed" and run["counts"]["accepted"] == 1
+    run = completed_run(client, "trial")
+    assert run["counts"]["accepted"] == 1
     assert [r.operation for r in model.calls] == ["solve"]
     assert run["exports"] == []
     path = API + "/runs/trial"
@@ -324,13 +332,7 @@ def test_running_production_job_keeps_published_recipe_across_rollback(client, d
         post(client, "/activate", {"name": "base", "expected_active": "math"})
     finally:
         model.release.set()
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        run = checked(client.get(API + "?run=v2"))["run"]
-        if run["state"] == "completed":
-            break
-        time.sleep(0.02)
-    assert run["state"] == "completed"
+    run = completed_run(client, "v2")
     assert run["version"] == "math" and run["counts"]["accepted"] == 1
     assert "DRAFT" in run["templates"]["solve"]
     assert "DRAFT" not in checked(client.get(API + "/recipe"))["templates"]["solve"]
@@ -354,9 +356,10 @@ def test_workflow_preview_publish_activate_run_and_rollback(client, model):
     payload = preview(client)
     graph = checked(client.get(API + "/recipe"))["default_workflow"]
     payload["draft"]["settings"]["pipeline"]["workflow"] = graph
+    rewriter = dict(payload["draft"]["settings"]["teacher"], model="rewrite-teacher")
     graph["nodes"].extend(
         [
-            dict(id="rewrite-1", op="rewrite", x=10, y=10, prompt="Verify units."),
+            dict(id="rewrite-1", op="rewrite", x=10, y=10, prompt="Verify units.", model=rewriter),
             dict(id="review-1", op="review", x=0, y=40, prompt="Verify counts."),
         ]
     )
@@ -372,6 +375,7 @@ def test_workflow_preview_publish_activate_run_and_rollback(client, model):
     graph["edges"] = [dict(source=a, target=b) for a, b in pairwise(path)]
     token = post(client, "/trials", payload, 202)["id"]
     preview_result = finished(client, token)["result"]["after"]
+    assert preview_result["model"] == "preview-teacher → rewrite-teacher"
     assert preview_result["attempts"][0]["steps"] == path[1:-1]
     assert [c.operation for c in model.calls] == path[1:-2]
     assert "Verify units." in model.calls[1].prompt
@@ -384,13 +388,8 @@ def test_workflow_preview_publish_activate_run_and_rollback(client, model):
     assert "Verify counts." not in client.get("/api/overview").text
     assert "Verify counts." in client.get(API).text
     post(client, "/start", {"name": "graph-run", "limit": 1}, 202)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        run = checked(client.get(API + "?run=graph-run"))["run"]
-        if run["state"] == "completed":
-            break
-        time.sleep(0.02)
-    assert run["state"] == "completed" and run["counts"]["accepted"] == 1
+    run = completed_run(client, "graph-run")
+    assert run["counts"]["accepted"] == 1
     assert [c.operation for c in model.calls] == path[1:-2] * 2
     post(client, "/activate", {"name": "base", "expected_active": "graph"})
     detail = checked(client.get(API + "?run=graph-run"))
@@ -448,13 +447,7 @@ def test_batch_editor_shards_and_versions_use_same_policy_as_cli(client, ds, mod
     assert plan["curation"] == saved["settings"]["pipeline"]["curation"]
     assert plan["samples"] == 2 and not model.calls
     post(client, "/start", dict(name="curated", version=name), 202)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        run = checked(client.get(API + "?run=curated"))["run"]
-        if run["state"] in {"completed", "error"}:
-            break
-        time.sleep(0.02)
-    assert run["state"] == "completed"
+    run = completed_run(client, "curated")
     assert run["counts"]["accepted"] == 2
     assert run["curation"]["output_duplicates"] == 1
     assert run["curation"]["exported"] == run["curation"]["shards"] == 1

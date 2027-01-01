@@ -8,6 +8,8 @@
 
 **웹과 CLI에서 같은 파이프라인을 편집하고 버전을 관리한다.** 그래프 앞뒤에 [대량 입력 정제와 학습 파일 분할](docs/curation.md)을 설정할 수 있다. [Linux용 NeMo Curator 환경](docs/curation.md#linux-서버와-docker)은 기존 VLM 백엔드와 함께 사용한다.
 
+프롬프트만 조정하려면 [`optimize`](docs/optimizer.md)를 사용한다. [`rsi`와 웹의 **AI로 최적화**](docs/rsi-pipeline.md)는 생성 지시문과 선택 노드 변경을 최대 두 번 시험한다. 별도 검증을 통과한 후보는 비활성 버전으로 저장한다.
+
 ## 모델 없이 확인하기
 
 macOS 또는 Linux에서 Python 3.11~3.13과 uv를 사용한다. 아래 명령은 저장소 루트에서 실행한다.
@@ -19,6 +21,8 @@ uv run python examples/offline.py --output runs/first-demo
 ```
 
 [원 3개](examples/images/a.png)와 [원 5개](examples/images/b.png)를 고정 응답으로 처리한다. `runs/first-demo/`에서 `sft.jsonl` 2건을 확인한다. 다시 실행할 때는 새 출력 폴더를 선택한다.
+
+개발 환경에서는 `make check-rsi`로 공개 입력 형식과 고정 응답을 사용해 최적화 후보가 채택되거나 기각되는 과정을 재현할 수 있다. 전체 검사와 코드 구조는 [작업 가이드](AGENTS.md)를 참고한다.
 
 ## 내 데이터로 시작하기
 

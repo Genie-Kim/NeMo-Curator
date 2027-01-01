@@ -1,6 +1,7 @@
-"""Public entry points for dataset-scoped prompt search and version selection."""
+"""Dataset-scoped prompt and pipeline search with explicit version activation."""
 
+from ..recipes.versions import Registry
 from .engine import Experiment, SearchSettings
-from .registry import Registry
+from .rsi import PipelineExperiment
 
-__all__ = ["Experiment", "Registry", "SearchSettings"]
+__all__ = ["Experiment", "PipelineExperiment", "Registry", "SearchSettings"]

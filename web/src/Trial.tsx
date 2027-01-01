@@ -1,71 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { ArrowLeft, FlaskConical, LoaderCircle, Save, Square } from 'lucide-react'
-import { api, type Detail, kindName, label, type Workflow } from './api'
+import { type Detail, kindName, label, type Workflow } from './api'
+import { useEditorJob } from './editor-jobs'
 import { has, workflowError } from './workflow'
 import type { Draft, Evaluation, Trial, TrialInput } from './editor-api'
 import { CopyText, Dialog, Notice, Pill, Wait } from './ui'
 import { TrialSample, TrialImages } from './TrialSample'
 import { RolloutResults } from './Rollouts'
 
-const running = (t?: Trial | null) => t?.state === 'running' || t?.state === 'stopping'
-
 export function useTrial(url: string) {
-  const path = url + '/trials'
-  const [current, set] = useState<Trial | null>()
-  const [stamp, remember] = useState('')
-  const [pending, request] = useState(false)
-  const [error, report] = useState('')
-  const busy = running(current)
-  useEffect(() => {
-    const abort = new AbortController()
-    let timer: number
-    const read = async (id: string) => {
-      try {
-        const next = await api<Trial | null>(path + id, undefined, abort.signal)
-        if (abort.signal.aborted) return
-        set(next)
-        report('')
-      } catch (e) {
-        if (abort.signal.aborted) return
-        report((e as Error).message)
-        set(null)
-      }
-    }
-    if (current === undefined) read('')
-    else if (busy && current) timer = window.setTimeout(() => read('/' + current.id), 900)
-    return () => {
-      clearTimeout(timer)
-      abort.abort()
-    }
-  }, [current, busy, path])
-  const start = async (draft: Draft, options: TrialInput) => {
-    if (pending || busy) return false
-    request(true)
-    report('')
-    try {
-      const next = await api<Trial>(path, { draft, ...options })
-      remember(JSON.stringify(draft))
-      set(next)
-      return true
-    } catch (e) {
-      report((e as Error).message)
-      return false
-    } finally {
-      request(false)
-    }
-  }
-  const stop = async () => {
-    if (!busy || !current || pending) return
-    request(true)
-    try {
-      set(await api<Trial>(path + '/' + current.id + '/stop', {}))
-    } catch (e) {
-      report((e as Error).message)
-    } finally {
-      request(false)
-    }
-  }
-  return { current, stamp, busy, pending, start, stop, error }
+  return useEditorJob<Trial, TrialInput & { draft: Draft }>(url, 'trials')
 }
 
 const criteria: Record<string, string> = {
@@ -256,7 +200,8 @@ export function TrialDialog({
   close: () => void
   save: () => void
 }) {
-  const { current: t, stamp, busy, pending, start, stop, error } = trial
+  const { job: t, snapshot, busy, pending, start, stop, error } = trial
+  const stamp = snapshot ? JSON.stringify(snapshot) : ''
   const [choose, setChoose] = useState(!stamp && !busy)
   const r = t?.result
   const graph = draft.settings.pipeline.workflow!
@@ -265,7 +210,7 @@ export function TrialDialog({
   const stale = stamp !== JSON.stringify(draft)
   const picker = !t || (!busy && choose)
   const submit = async (v: TrialInput) => {
-    if (await start(draft, v)) setChoose(false)
+    if (await start({ draft, ...v })) setChoose(false)
   }
 
   const title = picker ? '샘플 테스트' : busy ? '테스트 진행 중' : '테스트 결과 비교'

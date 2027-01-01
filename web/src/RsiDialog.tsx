@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { History, LoaderCircle, Sparkles, Square } from 'lucide-react'
-import { api, label, num } from './api'
+import { label, num } from './api'
 import type { Draft } from './editor-api'
-import { type RsiInput, type RsiPlan, type RsiResult, type useRsi } from './rsi-api'
+import { usePreview } from './editor-jobs'
+import type { RsiPlan, RsiResult, useRsi } from './rsi-api'
 import { Dialog, Notice, Wait } from './ui'
 import './rsi.css'
 
@@ -31,27 +32,12 @@ function Setup({
     () => ({ draft, learn: Number(learn), test: Number(test) }),
     [draft, learn, test],
   )
-  const [preview, setPreview] = useState<{ request: RsiInput; plan?: RsiPlan; error?: string }>()
   const valid = [request.learn, request.test].every((n) => Number.isSafeInteger(n) && n > 0)
-  const plan = preview?.request === request ? preview.plan : undefined
-  const error = preview?.request === request ? preview.error : ''
-  useEffect(() => {
-    if (!valid || issue) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const plan = await api<RsiPlan>(url + '/rsi-plan', request, controller.signal)
-        if (!controller.signal.aborted) setPreview({ request, plan })
-      } catch (e) {
-        if (!controller.signal.aborted) setPreview({ request, error: (e as Error).message })
-      }
-    }, 250)
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [request, url, valid, issue])
-
+  const { data: plan, error } = usePreview<RsiPlan>(
+    url + '/rsi-plan',
+    valid && !issue ? request : null,
+    250,
+  )
   const overBudget = plan && plan.full_search_max_calls > plan.max_calls
   const ready = plan && !overBudget && !issue && !session.pending
   return (

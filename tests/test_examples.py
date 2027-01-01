@@ -43,6 +43,7 @@ def test_example_end_to_end_via_http_cli(monkeypatch, tmp_path, capsys):
 def test_wiki_links():
     pages = [
         ROOT / "README.md",
+        ROOT / "AGENTS.md",
         ROOT / "datasets/README.md",
         *(ROOT / "docs").rglob("*.md"),
         *(ROOT / "examples").rglob("*.md"),

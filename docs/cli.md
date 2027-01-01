@@ -71,6 +71,18 @@ uv run vlm-curator dataset snapshot "$ds" --version base --name bakery-v1 --note
 
 `--pin`은 같은 입력과 이전 출력을 비교 기준으로 유지한다. `all`, `to`, `node`, `from` 실행 범위와 체크포인트 재사용은 [디버깅 가이드](debug-cli.md)를 참고한다. `snapshot`은 활성 버전을 바꾸지 않는다. 웹에서 저장한 버전도 `dataset show`로 확인하고 `--version`으로 지정할 수 있다.
 
+### 자동으로 후보를 비교할 때
+
+[`optimize`](optimizer.md)는 생성 지시문을 탐색하고 [`rsi`](rsi-pipeline.md)는 기본 경로에서 지시문 또는 선택 노드를 바꾼다. `rsi`를 시험할 때는 롤아웃이 없는 별도 예제를 사용한다. 두 명령의 `--plan`은 모델을 호출하지 않는다.
+
+```sh
+uv run vlm-curator optimize "$ds" --version base --target solve --plan
+uv run python examples/optimizer/rsi_dataset.py --fresh-test
+uv run vlm-curator rsi datasets/rsi-free --learn 6 --test 3 --plan
+```
+
+`datasets/rsi-free`가 이미 있으면 예제 준비를 생략한다. 새 버전이 등록돼도 기존 활성 버전은 유지된다.
+
 ## 4. 실행하고 결과 확인하기
 
 ```sh

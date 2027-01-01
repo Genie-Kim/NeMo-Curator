@@ -230,24 +230,21 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         Route(DATASET + "/recipe", read_recipe),
         Route(DATASET + "/choices", choices),
         Route(DATASET + "/choices/{job:int}/images/{index:int}", preview_image),
-        Route(DATASET + "/trials", job_status("trials")),
-        Route(DATASET + "/rsi", job_status("rsi")),
+        *(Route(DATASET + "/" + action, job_status(action)) for action in ("trials", "rsi")),
         *(
             Route(DATASET + "/" + action + suffix, job_status(action), methods=[method])
             for action in Editor.ACTIONS
             for suffix, method in (("/{token}", "GET"), ("/{token}/stop", "POST"))
         ),
         *(
-            Route(DATASET + suffix, edit, methods=["POST"])
-            for suffix in (
-                "/versions",
-                "/activate",
-                "/trials",
-                "/debug",
-                "/rsi",
-                "/rsi-plan",
-                "/debug/inspect",
-                "/debug/pin",
+            Route(DATASET + "/" + action, edit, methods=["POST"])
+            for action in (
+                *Editor.ACTIONS,
+                "versions",
+                "activate",
+                "rsi-plan",
+                "debug/inspect",
+                "debug/pin",
             )
         ),
         *(

@@ -2,13 +2,15 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ._checks import REJECTION_CODES, WEIGHTS, Verdict, assess
 
-__all__ = ["REJECTION_CODES", "evaluate", "evaluate_many"]
+__all__ = ["REJECTION_CODES", "Observer", "evaluate", "evaluate_many"]
+
+Observer = Callable[[dict, Verdict], None]
 
 
 @dataclass
@@ -51,7 +53,7 @@ class _Stats:
         }
 
 
-def _verdicts(audit_path: Path, target: str) -> Iterator[tuple[Verdict, str | None]]:
+def _verdicts(audit_path: Path, target: str) -> Iterator[tuple[dict, Verdict]]:
     run = audit_path.with_name("run.json")
     tolerance = 0.0
     if run.is_file():
@@ -72,11 +74,10 @@ def _verdicts(audit_path: Path, target: str) -> Iterator[tuple[Verdict, str | No
                 raise ValueError(f"Invalid audit job on line {number}")
             if (row["kind"] == "sft") != (target == "solve"):
                 continue
-            profile = row.get("profile")
-            yield assess(row, tolerance), profile["name"] if profile else None
+            yield row, assess(row, tolerance)
 
 
-def evaluate_many(audit_paths: list[Path], *, target: str) -> dict:
+def evaluate_many(audit_paths: list[Path], *, target: str, observe: Observer | None = None) -> dict:
     """Pool jobs across repeats, retaining individual scores in the supplied path order."""
     if target not in WEIGHTS:
         raise ValueError("target must be solve or caption")
@@ -88,11 +89,14 @@ def evaluate_many(audit_paths: list[Path], *, target: str) -> dict:
     repeat_scores = []
     for path in audit_paths:
         repeat = _Stats()
-        for verdict, profile in _verdicts(path, target):
+        for row, verdict in _verdicts(path, target):
+            if observe is not None:
+                observe(row, verdict)
+            profile = row.get("profile")
             repeat.add(verdict)
             overall.add(verdict)
             if profile is not None:
-                profiles[profile].add(verdict)
+                profiles[profile["name"]].add(verdict)
         if not repeat.total:
             raise ValueError(f"No audit jobs for target {target} in {path}")
         repeat_scores.append(repeat.score(weights))

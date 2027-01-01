@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,8 @@ from vlm_curator.datasets import create
 from vlm_curator.optimizer.pipeline_edits import rewire
 from vlm_curator.optimizer.rsi import PipelineError, PipelineExperiment
 from vlm_curator.optimizer.trials import Rubric
+from vlm_curator.pipeline import runner
+from vlm_curator.pipeline.manifest import digest
 from vlm_curator.recipes.versions import Registry
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/local.toml"
@@ -157,7 +160,14 @@ def test_sample_same_sources_for_every_candidate_and_seed(dataset):
         assert Counter(seen.values()) == {3: 12, 2: 7}
         return seen
 
-    assert run("first") == run("again")
+    first = run("first")
+    dev = dataset.manifest("dev")
+    dev.write_text("\ufeff\n" + "\n".join(reversed(dev.read_text().splitlines())) + "\n")
+    assert first == run("again")
+    selected = json.loads((dataset.experiments / "again/samples.json").read_text())
+    # Preserve the original seeded order even for a shuffled manifest with a BOM.
+    ids = [f"PRIVATE_dev_{i}" for i in range(15)]
+    assert selected["dev"] == sorted(ids, key=lambda key: digest([17, "dev", key]))[:12]
 
 
 def test_only_distinct_eligible_sources_count_towards_learn(dataset):
@@ -374,7 +384,7 @@ def test_remove_and_reinsert_existing_node_preserves_draft(dataset):
 
 
 @pytest.mark.parametrize("action", ["normalize", "retry"])
-def test_real_node_selection_with_public_defects_and_frozen_gates(dataset, action):
+def test_real_node_selection_with_public_defects_and_frozen_gates(dataset, action, monkeypatch):
     for split in ("dev", "holdout"):
         path = dataset.manifest(split)
         rows = [json.loads(r) for r in path.read_text().splitlines()]
@@ -400,14 +410,30 @@ def test_real_node_selection_with_public_defects_and_frozen_gates(dataset, actio
             return response
 
     backend = Count(first=action)
-    result = PipelineExperiment(dataset).execute(action, backend=backend)
+    # The initial path omits retry-solve, but an edit can insert it during the experiment.
+    with dataset.config_path.open("a") as stream:
+        stream.write(
+            '\n[pipeline.node_models.retry-solve]\nmodel="repair-vlm"\ntemperature=0\nmax_tokens=300\n'
+        )
+    routed = []
+
+    @contextmanager
+    def provider(config):
+        class Client:
+            def generate(self, request):
+                if request.operation == "retry-solve":
+                    routed.append(config.teacher.model)
+                return backend.generate(request)
+
+        yield Client()
+
+    monkeypatch.setattr(runner, "_provider", provider)
+    result = PipelineExperiment(dataset).execute(action)
     base, new = result["trials"]
     assert base["public_defects"] == {"numeric_format": 2}
     assert (new["reached"], new["applied"], new["accepted"]) == (6, 2, 6)
     assert result["test"]["applied"] == 1 and result["version"] == action
-    assert sum(r.operation == "retry-solve" for r in backend.requests) == (
-        3 if action == "retry" else 0
-    )
+    assert routed == (["repair-vlm"] * 3 if action == "retry" else [])
     reg = Registry(dataset)
     cfg, saved = reg.load(action)
     op = {"normalize": "normalize-answer", "retry": "retry-solve"}[action]

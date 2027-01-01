@@ -58,10 +58,12 @@
 - 이번 관찰의 범위는 **한 에이전트가 준비된 연산 중에서 구조 변경을 자율적으로 선택하고, 실제 경로에 반영한 한 번의 사례**다. 자동으로 새 알고리즘을 만들거나 모델의 추론 능력이 향상됐다는 증거는 없다. 오류별 재생성과 노드 제거는 이번 실모델이 선택하지 않았고 별도의 고정 응답 테스트로 검증했다.
 - 같은 Codex 모델 `gpt-6-luna`를 제안·생성·검수에 사용했다. 추론 강도는 `low`, 작업자는 4개, 시드는 42다. `blind` 방식으로 생성했다. 시드는 샘플 선정에만 쓰인다. 테스트가 3건이므로 재실행 결과나 일반화 성능을 보장할 수 없다.
 - 이전 실험과 학습 6건은 동일하다. 테스트는 사용하지 않은 `d-frame`, `t-departures`, `p-support`로 사전에 교체했다. 두 실험을 합친 서로 다른 원본 12건과 이미지 16장의 중복을 검사했다. 좌석과 셔틀 질문은 한국어로 번역했다. 이전 테스트 점수와 직접 비교할 수 없다.
-- 워크트리의 실험 폴더는 `datasets/rsi-free/experiments/luna-free-6x3/`다. 경로별 `audit.jsonl`과 `metrics.json`을 보관했다. 원본 데이터셋은 Git에서 제외했다. 아래 명령은 새 경로에서 동일한 구성을 준비한다. 기존 폴더가 있으면 첫 줄을 생략한다.
+- 당시 `datasets/rsi-free/experiments/luna-free-6x3/`에 기록한 경로별 `audit.jsonl`과 `metrics.json`은 로컬 실험 파일이다. 저장소에는 [결과 요약과 샘플별 답안](../examples/optimizer/rsi-free.json)을 포함했다.
+
+아래 명령은 공개 예제로 같은 분할을 준비한다. 이미 `--fresh-test`로 준비했다면 첫 줄을 생략한다. `--plan`으로 호출 상한을 확인한 뒤 새 실험 이름으로 실행한다. 세 번째 명령은 실제 모델을 호출한다.
 
 ```sh
-uv run python examples/rsi_dataset.py --fresh-test
+uv run python examples/optimizer/rsi_dataset.py --fresh-test
 uv run vlm-curator rsi datasets/rsi-free --learn 6 --test 3 --max-calls 66 --plan
 uv run vlm-curator rsi datasets/rsi-free --learn 6 --test 3 --max-calls 66 --audit-finalist --name repeat-free
 uv run vlm-curator dataset status datasets/rsi-free

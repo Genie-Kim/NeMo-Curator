@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { api } from './api'
-import type { Choice, Draft, TrialInput } from './editor-api'
+import { useEditorJob, usePreview } from './editor-jobs'
+import type { Choice, Draft, EditorJob, TrialInput } from './editor-api'
 import { path } from './workflow'
 import type { RolloutResult } from './rollout'
 
@@ -54,16 +55,13 @@ export type DebugResult = Inspect &
     calls: number
     elapsed_ms: number
   }
-type Status = {
-  id: string
-  state: 'running' | 'stopping' | 'completed' | 'error' | 'stopped'
-  stage: string
-  attempt: number
-  error?: string
-  result?: DebugResult
+type Execute = Selection & {
+  draft: Draft
+  node: string
+  cache: string | null
+  pinned: boolean
+  mode: Mode
 }
-const processing = (s?: Status) => s?.state === 'running' || s?.state === 'stopping'
-const message = (e: unknown) => (e as Error).message
 
 // Keep IDs in the editor so closing a dialog or editing a prompt doesn't
 // unpin the node. Only the server owns the pinned inputs and cached outputs.
@@ -74,16 +72,11 @@ export function useDebug(url: string, draft: Draft, active: boolean) {
   const [node, setNode] = useState('')
   const [mode, setMode] = useState<Mode>('all')
   const [pin, setPin] = useState<string | null>(null)
-  const [requesting, pending] = useState(false)
-  const [status, setStatus] = useState<Status>()
-  const [stamp, snapshot] = useState<Draft>()
-  const [error, report] = useState('')
-  const [inspection, setInspection] = useState<{
-    request: unknown
-    data?: Inspect
-    error?: string
-  }>()
-  const running = processing(status)
+  const [pinning, setPinning] = useState(false)
+  const [pinError, setPinError] = useState('')
+  const session = useEditorJob<EditorJob<DebugResult>, Execute>(url, 'debug')
+  const { job: status, busy: running } = session
+  const requesting = session.pending || pinning
   const busy = running || requesting
   const graph = draft.settings.pipeline.workflow!
   const request = useMemo(
@@ -93,50 +86,13 @@ export function useDebug(url: string, draft: Draft, active: boolean) {
         : null,
     [active, picking, sample, running, node, pin, draft, status?.result],
   )
-  const info = inspection?.request === request ? inspection?.data : undefined
-  const inspectError = inspection?.request === request ? inspection?.error : undefined
-
-  useEffect(() => {
-    if (!request) return
-    const controller = new AbortController()
-    api<Inspect>(root + '/inspect', request, controller.signal)
-      .then((data) => {
-        if (!controller.signal.aborted) setInspection({ request, data })
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setInspection({ request, error: message(e) })
-      })
-    return () => controller.abort()
-  }, [root, request])
-
-  useEffect(() => {
-    if (!status || !running || requesting) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const update = await api<Status>(root + '/' + status.id, undefined, controller.signal)
-        if (!controller.signal.aborted) {
-          setStatus(update)
-          report('')
-        }
-      } catch (e) {
-        if (!controller.signal.aborted) {
-          report(message(e))
-          setStatus(undefined)
-        }
-      }
-    }, 750)
-    return () => {
-      controller.abort()
-      window.clearTimeout(timer)
-    }
-  }, [root, status, running, requesting])
+  const { data: info, error: inspectError } = usePreview<Inspect>(root + '/inspect', request)
 
   function unpin() {
     setPin(null)
     setSample((current) => current && { ...current })
-    setStatus(undefined)
-    report('')
+    setPinError('')
+    session.reset()
   }
   function target(next: string) {
     setNode(next)
@@ -164,30 +120,23 @@ export function useDebug(url: string, draft: Draft, active: boolean) {
 
   async function submit(action: 'run' | 'pin' | 'stop') {
     if (requesting) return
-    pending(true)
-    report('')
+    setPinError('')
+    if (action === 'stop') return session.stop()
+    if (!info || !request || running) return
+    const input = { ...request, node: info.node, cache: info.cache }
+    if (action === 'run') return session.start({ ...input, mode })
+
+    setPinning(true)
     try {
-      if (action === 'stop') {
-        if (status) setStatus(await api<Status>(root + '/' + status.id + '/stop', {}))
-        return
-      }
-      if (!info || !request || running) return
-      const input = { ...request, node: info.node, cache: info.cache }
-      if (action === 'pin') {
-        const fixed = await api<Inspect>(root + '/pin', input)
-        setPin(fixed.cache)
-        setNode(fixed.node)
-        if (mode === 'to' || mode === 'all') setMode('node')
-        setStatus(undefined)
-      } else {
-        const next = await api<Status>(root, { ...input, mode })
-        setStatus(next)
-        snapshot(draft)
-      }
+      const fixed = await api<Inspect>(root + '/pin', input)
+      setPin(fixed.cache)
+      setNode(fixed.node)
+      if (mode === 'to' || mode === 'all') setMode('node')
+      session.reset()
     } catch (e) {
-      report(message(e))
+      setPinError((e as Error).message)
     } finally {
-      pending(false)
+      setPinning(false)
     }
   }
 
@@ -210,8 +159,8 @@ export function useDebug(url: string, draft: Draft, active: boolean) {
     requesting,
     running,
     inspectError,
-    error: error || status?.error,
-    stale: stamp !== draft,
+    error: pinError || session.error || status?.error,
+    stale: session.snapshot !== draft,
   }
 }
 export type DebugSession = ReturnType<typeof useDebug>

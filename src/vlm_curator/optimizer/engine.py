@@ -1,28 +1,23 @@
 """Tune one teacher operation in a dataset without changing its active prompts."""
 
-import shutil
 import tomllib
 from contextlib import nullcontext
-from copy import deepcopy
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..backend import Backend
 from ..config import Config
 from ..datasets import Dataset
-from ..datasets.splits import check
 from ..pipeline.export import write_json
 from ..pipeline.manifest import digest
 from ..pipeline.runner import open_backend
-from ..pipeline.store import encode
-from ..recipe import Prompts
-from ..recipes.versions import Registry, named_path
+from ..recipes.versions import Registry
 from ..workflow.registry import Task
 from .search import Candidate, Proposer, improves, search
 from .strategies import propose
-from .trials import Meter, TrialSet, for_target, judge_hash, snapshot
+from .trials import Meter, TrialSet, for_target, judge_hash, metered, with_guidance
+from .workspace import experiment_path, frozen_splits, snapshot
 
 
 class SearchSettings(BaseModel):
@@ -50,14 +45,6 @@ def _scope(config: Config, target: Task) -> str:
     if limits:
         scope += f", length={limits.min_chars}..{limits.max_chars} characters"
     return scope
-
-
-def _variant(base: Prompts, target: Task, key: str, instruction: str) -> Prompts:
-    result = deepcopy(base)
-    guidance = deepcopy(base.guidance)
-    guidance.setdefault(target, {})[key] = instruction
-    result.set_guidance(guidance)
-    return result
 
 
 class Experiment:
@@ -90,16 +77,7 @@ class Experiment:
         backend: Backend | None = None,
         proposer: Proposer = propose,
     ) -> dict:
-        with TemporaryDirectory(prefix="curator-splits-") as tmp:
-            folder = Path(tmp)
-            # Check the frozen rows that will actually be evaluated, not a previous read.
-            manifests = {"train": self.dataset.manifest("train")}
-            for split in ("dev", "holdout"):
-                manifests[split] = folder / f"{split}.jsonl"
-                shutil.copyfile(self.dataset.manifest(split), manifests[split])
-            counts = check(self.dataset.data, manifests)
-            if not counts["dev"] or not counts["holdout"]:
-                raise ValueError("Optimization needs nonempty dev.jsonl and holdout.jsonl")
+        with frozen_splits(self.dataset) as folder:
             dev = self._split(folder, "dev")
             holdout = self._split(folder, "holdout")
             plan = self._plan(dev, holdout)
@@ -109,27 +87,17 @@ class Experiment:
                 raise ValueError(
                     f"max_calls too low. Reserve at least {plan['minimum_calls']} calls."
                 )
-            if not name or name == "base":
-                raise ValueError("Choose a unique --name other than base")
-            if named_path(self.registry.versions, name).exists():
-                raise ValueError(f"Version {name} already exists")
-            root = named_path(self.dataset.experiments, name)
+            root = experiment_path(self.registry, name)
             root.mkdir(parents=True)
             write_json(root / "plan.json", plan)
             self.base.save(root / "base")
             client = nullcontext(backend) if backend is not None else open_backend(self.config)
-            with client as live:
-                meter = Meter(live, self.settings.max_calls)
-                try:
-                    return self._run(name, root, dev, holdout, meter, proposer)
-                finally:
-                    write_json(
-                        root / "calls.json", {"used": meter.used, "by_operation": meter.counts}
-                    )
+            with client as live, metered(live, self.settings.max_calls, root) as meter:
+                return self._run(root, dev, holdout, meter, proposer)
 
     def _split(self, folder: Path, split: str) -> TrialSet:
         path = folder / f"{split}-tasks.jsonl"
-        snapshot(folder / f"{split}.jsonl", path, self.target, split)
+        snapshot(folder / f"{split}.jsonl", path, self.target)
         try:
             return TrialSet(self.config, self.base, path, self.target, self.settings.repeats)
         except ValueError as exc:
@@ -156,24 +124,23 @@ class Experiment:
 
     def _run(
         self,
-        name: str,
         root: Path,
         dev: TrialSet,
         holdout: TrialSet,
         meter: Meter,
         proposer: Proposer,
     ) -> dict:
+        name = root.name
         initial = self.base.guidance.get(self.target, {}).get(self.key, "")
         original = Candidate(
             "baseline", initial, dev.measure(self.base, root / "dev/baseline", meter)
         )
 
         def record(event: dict) -> None:
-            with (root / "history.jsonl").open("a", encoding="utf-8") as stream:
-                stream.write(encode({**event, "calls_used": meter.used}) + "\n")
+            meter.record(root, event)
 
         def measure(label: str, text: str) -> dict:
-            prompts = _variant(self.base, self.target, self.key, text)
+            prompts = with_guidance(self.base, self.target, self.key, text)
             return dev.measure(prompts, root / "dev" / label, meter)
 
         record({"name": original.name, "instruction": initial, "metrics": original.metrics})
@@ -203,7 +170,7 @@ class Experiment:
         }
         if best is not None:
             # Selection is complete. No further proposals are made after accessing holdout.
-            winner = _variant(self.base, self.target, self.key, best.instruction)
+            winner = with_guidance(self.base, self.target, self.key, best.instruction)
             before = holdout.measure(self.base, root / "holdout/baseline", meter)
             after = holdout.measure(winner, root / "holdout/finalist", meter)
             result.update(

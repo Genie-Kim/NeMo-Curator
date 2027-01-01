@@ -1,15 +1,15 @@
 # AI로 단일 파이프라인 구조 최적화하기
 
-[위키](README.md) · [자율 선택 실험 6+3건](rsi-free.md) · [초기 구조 변경 실험](rsi-results.md) · [기존 지시문 최적화](optimizer.md) · [오프라인 예제](../examples/rsi_probe.py)
+[위키](README.md) · [자율 선택 실험 6+3건](rsi-free.md) · [초기 구조 변경 실험](rsi-results.md) · [기존 지시문 최적화](optimizer.md) · [오프라인 예제](../examples/optimizer/rsi_probe.py)
 
 **편집 중인 초안으로 시작해 에이전트 한 개가 최대 두 번 수정하고, 운영 시에는 선택한 경로 하나만 실행한다.** SFT 풀이 또는 캡션 한 종류에 적용한다. 에이전트는 처음부터 기존 구조를 유지하거나 지시문만 바꾸거나 처리 단계를 바꿀 수 있다. 두 번째 실험은 첫 결과를 보고 결정한다.
 
 ## CLI에서 시작하기
 
-프로젝트 루트에서 실행한다. [예제 준비 스크립트](../examples/rsi_dataset.py)는 저장소의 이미지로 데이터셋을 만든다. 기존 폴더를 덮어쓰지 않으므로 이미 준비했다면 첫 명령을 생략한다. 실제 모델 실행에는 [Codex 설정](codex-luna.md)이 필요하다.
+프로젝트 루트에서 실행한다. [예제 준비 스크립트](../examples/optimizer/rsi_dataset.py)는 저장소의 이미지로 데이터셋을 만든다. 기존 폴더를 덮어쓰지 않으므로 이미 준비했다면 첫 명령을 생략한다. 실제 모델 실행에는 [Codex 설정](codex-luna.md)이 필요하다.
 
 ```sh
-uv run python examples/rsi_dataset.py --fresh-test
+uv run python examples/optimizer/rsi_dataset.py --fresh-test
 uv run vlm-curator rsi datasets/rsi-free --learn 6 --test 3 --max-calls 66 --plan
 uv run vlm-curator rsi datasets/rsi-free --learn 6 --test 3 --max-calls 66 --name my-rsi
 uv run vlm-curator dataset status datasets/rsi-free
@@ -101,7 +101,7 @@ flowchart TD
 ## 샘플과 점수
 
 - **학습 N건**은 기존 `dev.jsonl`에서, **테스트 M건**은 `holdout.jsonl`에서 뽑는다. `train.jsonl`은 운영용 학습 데이터 생성에 그대로 쓴다. 분할이 준비되지 않았다면 실제 데이터 생성과 겹치지 않는 원본부터 분리한다.
-- [분할 검사](../src/vlm_curator/datasets/splits.py)로 전체 입력의 중복을 확인한다. 같은 문서의 다른 페이지나 잘라낸 그림은 같은 `source_id`를 부여한다. 첫 버전은 원본별 한 건을 고정 시드로 추출한다. 풀이에서는 단답형과 질문 없는 입력을 제외한다. 수량이 부족하면 실행 전에 가능한 수를 알린다. 복원 추출로 채우지 않는다.
+- [분할 검사](../src/vlm_curator/datasets/splits.py)로 전체 입력의 중복을 확인한다. 같은 문서의 다른 페이지나 잘라낸 그림은 같은 `source_id`를 부여한다. [표본 선택기](../src/vlm_curator/optimizer/workspace.py)는 임시 SQLite에 시드와 분할, 샘플 ID로 정한 순서를 저장해 원본별 한 건을 추출한다. 입력 행을 섞어도 같은 시드의 결과가 유지된다. 풀이에서는 단답형과 질문 없는 입력을 제외한다. 수량이 부족하면 실행 전에 가능한 수를 알린다. 복원 추출로 채우지 않는다.
 - 에이전트에는 현재 배치, 학습용 실패 유형별 수, 공개 질문에 비추어 확인되는 결함 수, 기준판 실패 중 선택 노드에 도달한 수, 기준판 대비 고친 수·새로 틀린 수·계속 틀린 수와 호출 수를 제공한다. 샘플별 대조는 실행기에서 계산한다. 원본·정답·힌트·검수 원문·테스트 결과는 제안에 전달하지 않는다. 생성·검수 노드에는 기존 입력 정책을 적용한다.
 - [채점](../src/vlm_curator/optimizer/evaluators/__init__.py)과 [채택 조건](../src/vlm_curator/optimizer/search.py)을 고정한다. 탈락은 0점으로 포함하고 평균 품질이 올라야 한다. 전체와 프로필별로 채택 수가 줄거나 누출이 늘면 탈락시킨다. 새로 넣은 노드가 한 번도 적용되지 않으면 그 경로를 저장하지 않는다. 노드 제거는 품질 점수와 통과 샘플이 동일하고 전체·프로필별 누출이 늘지 않으며 프로필별 점수 하락 없이 호출을 줄이는 경우에도 채택할 수 있다. 같은 점수의 개선 후보가 여럿이면 호출이 적은 쪽을 고른다.
 - 기본적으로 학습에서 이득이 없으면 테스트 추론을 생략한다. CLI의 `--audit-finalist`를 켜면 이때도 한 후보와 비교하되 버전은 등록하지 않는다. 첫 선택에서 종료한 경우에는 기준판만 측정한다. 후보를 동결한 뒤 기준판과 한 번만 비교한다. 테스트에도 동일한 채택 기준을 적용한다. 테스트 결과로 다시 제안하거나 차점자를 시험하지 않는다. 같은 테스트로 반복 선택했다면 새 자료로 다시 평가해야 한다.
@@ -112,7 +112,7 @@ flowchart TD
 |---|---|
 | [기존 편집기](editor.md)와 [단일 경로](../src/vlm_curator/workflow/schema.py) | 초안을 복사해 선택 노드 한 개와 연결선을 편집한다. 모델, 필수 검사·검수, 출력 형식, 허용 오차는 잠근다. |
 | [구조 최적화](../src/vlm_curator/optimizer/rsi.py)와 [그래프 변경](../src/vlm_curator/optimizer/pipeline_edits.py)과 [제안 입력 검사](../src/vlm_curator/optimizer/strategies/validation.py) | 에이전트는 허용된 구조 변경이나 지시문 수정, 중단을 요청한다. 빈 변경, 중복, 무효 경로는 실행 전에 차단한다. |
-| [후보 평가](../src/vlm_curator/optimizer/trials.py)와 [버전 등록](../src/vlm_curator/recipes/versions.py) | 구조가 달라질 때마다 같은 입력으로 평가 객체와 비용을 다시 계산하고, 통과한 후보의 그래프와 지시문을 함께 저장한다. |
+| [공통 평가](../src/vlm_curator/optimizer/trials.py), [샘플별 비교](../src/vlm_curator/optimizer/rsi_trial.py)와 [버전 등록](../src/vlm_curator/recipes/versions.py) | 구조가 달라질 때마다 같은 입력으로 평가 객체와 비용을 다시 계산하고, 통과한 후보의 그래프와 지시문을 함께 저장한다. |
 
 최적화에 사용할 초안에는 기본 경로에 선택 노드를 최대 한 개 둘 수 있다. 롤아웃, 사용자 정의 추가 검수, 복수 선택 노드가 있는 경로는 평가 전에 중단한다. 배치 정제 설정은 버전에 보존하고, 고정 표본을 비교할 때는 정제를 적용하지 않는다. 참조 조건이 있는 캡션에서는 최종 조건 검수까지 유지한다.
 
@@ -130,11 +130,11 @@ flowchart TD
 
 ## 오프라인에서 확인한 동작
 
-[검증 예제](../examples/rsi_probe.py)는 임시 데이터셋을 만들고 기존 실행기, 채점기, 버전 저장소를 사용한다. 생성·검수는 고정 응답이고 두 후보의 배치도 미리 정해 두었다. 각 분할에서 세 건 중 한 건은 초안이 틀리도록 설정했다. 다음 명령은 워크트리 루트에서 실행한다.
+[검증 예제](../examples/optimizer/rsi_probe.py)는 임시 데이터셋에서 CLI와 웹의 공통 실행기 `PipelineExperiment`를 사용한다. 에이전트의 제안과 생성·검수 응답만 고정한다. `make check-rsi`는 관련 테스트와 아래 두 실험을 함께 실행한다. 각 분할에서 세 건 중 한 건은 초안이 틀리도록 설정했다. 다음 명령은 워크트리 루트에서 실행한다.
 
 ```sh
-uv run python examples/rsi_probe.py --learn 6 --test 3
-uv run python examples/rsi_probe.py --learn 6 --test 3 --no-transfer
+uv run python examples/optimizer/rsi_probe.py --learn 6 --test 3
+uv run python examples/optimizer/rsi_probe.py --learn 6 --test 3 --no-transfer
 ```
 
 | 학습 경로 | 다듬기 도달 | 채택 | 모의 호출 |

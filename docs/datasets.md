@@ -101,7 +101,7 @@ uv run vlm-curator dataset status datasets/geometry
 
 ## 4. 버전과 프로필 선택
 
-1. `dataset check`, `dataset run`, `optimize`는 활성 버전을 사용한다. 특정 버전을 일회성으로 선택하려면 `--version`을 붙인다. `--version base`는 현재 `pipeline.toml`과 `prompts/base/`를 읽는다.
+1. `dataset check`, `dataset run`, `optimize`, `rsi`는 활성 버전을 사용한다. 특정 버전을 일회성으로 선택하려면 `--version`을 붙인다. `--version base`는 현재 `pipeline.toml`과 `prompts/base/`를 읽는다.
 2. [CLI 버전 관리](versions.md)의 `dataset snapshot`은 기본적으로 `base`를 저장한다. 저장본을 다음 실행의 기본값으로 지정하려면 `uv run vlm-curator dataset activate datasets/geometry geometry-v1`을 실행한다. [웹 편집](editor.md)도 같은 버전 목록을 공유한다.
 3. [출력 프로필](profiles.md)은 `pipeline.toml`의 `[[pipeline.profiles]]`에 추가한다. `--profile ko-short`처럼 지정하면 한 프로필로만 생성하거나 최적화한다. 생략하면 생성은 샘플마다 프로필 하나를 배정하고, 최적화는 공통 지시문을 찾는다.
 4. `conditioning`을 변경할 때는 해당 모드의 [템플릿](prompts.md)도 함께 준비하고 `dataset check`로 다시 확인한다.

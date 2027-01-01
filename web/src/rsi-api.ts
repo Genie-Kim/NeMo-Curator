@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
-import { api, enc } from './api'
-import type { Draft, Trial } from './editor-api'
+import type { Draft, EditorJob } from './editor-api'
+import { useEditorJob } from './editor-jobs'
 
-export type RsiInput = { draft: Draft; learn: number; test: number }
+type RsiInput = { draft: Draft; learn: number; test: number }
 export type RsiPlan = {
   target: 'solve' | 'caption'
   full_search_max_calls: number
@@ -40,82 +39,16 @@ export type RsiResult = {
   }
   test?: Candidate
 }
-type Job = Pick<Trial, 'id' | 'state' | 'stage' | 'attempt' | 'version' | 'error'> & {
-  name: string
+type Job = EditorJob<RsiResult> & {
+  version: string
   learn: number
   test: number
-  result?: RsiResult
 }
 
-// Keep the job alive across dialog closes and keep its original draft for stale-result warnings.
 export function useRsi(url: string) {
-  const path = url + '/rsi'
-  const [job, setJob] = useState<Job | null>()
-  const [snapshot, remember] = useState<Draft>()
-  const [pending, setPending] = useState(false)
-  const [offline, setOffline] = useState(false)
-  const [error, report] = useState('')
-  const busy = job?.state === 'running' || job?.state === 'stopping'
-
-  useEffect(() => {
-    if (pending || offline || (job !== undefined && !busy)) return
-    const controller = new AbortController()
-    const timer = window.setTimeout(
-      async () => {
-        try {
-          const next = await api<Job | null>(
-            job ? path + '/' + enc(job.id) : path,
-            undefined,
-            controller.signal,
-          )
-          if (!controller.signal.aborted) {
-            setJob(next)
-            report('')
-          }
-        } catch (e) {
-          if (!controller.signal.aborted) {
-            report((e as Error).message)
-            setJob(undefined)
-            setOffline(true)
-          }
-        }
-      },
-      job ? 900 : 0,
-    )
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [job, busy, pending, path, offline])
-
-  const submit = async (input?: RsiInput) => {
-    if (pending || (input ? busy : !busy)) return false
-    setPending(true)
-    report('')
-    try {
-      if (input) {
-        setJob(await api<Job>(path, { ...input, name: 'rsi-' + Date.now() }))
-        remember(input.draft)
-      } else if (job) {
-        setJob(await api<Job>(path + '/' + enc(job.id) + '/stop', {}))
-      }
-      return true
-    } catch (e) {
-      report((e as Error).message)
-      return false
-    } finally {
-      setPending(false)
-    }
-  }
+  const session = useEditorJob<Job, RsiInput & { name: string }>(url, 'rsi')
   return {
-    job,
-    busy,
-    snapshot,
-    pending,
-    error,
-    offline,
-    retry: () => setOffline(false),
-    start: (input: RsiInput) => submit(input),
-    stop: () => submit(),
+    ...session,
+    start: (input: RsiInput) => session.start({ ...input, name: 'rsi-' + Date.now() }),
   }
 }

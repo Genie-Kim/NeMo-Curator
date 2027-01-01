@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from ..backend import Request
 from ..conditioning import caption_conditions, solution_reference
 from ..models import Job
+from ..quality.repair import normalize_answer, repair_trigger
 from ..recipe import Caption, ConditionReview, Prompts, Solution, StandaloneReview
 from ..workflow import WorkflowNode
 from ..workflow.registry import NODES
@@ -77,7 +78,22 @@ class NodeInputs:
             reasoning_effort=profile.effort(self.job.kind) if profile else None,
         )
 
-    def retry(self, trigger: str) -> Request:
+    def repair(self, operation: str, candidate: Solution) -> tuple[str | None, Solution | Request]:
+        """Return the trigger and either a local result or a fresh, public-only request."""
+        sample = self.job.sample
+        if operation == "normalize-answer":
+            answer = normalize_answer(sample.question, candidate.answer)
+            if answer == candidate.answer:
+                return None, candidate
+            return "numeric_format", candidate.model_copy(update={"answer": answer})
+        if operation == "retry-solve":
+            reason = repair_trigger(
+                sample.question, candidate, len(self.images), sample.requires_both
+            )
+            return reason, self._retry(reason) if reason else candidate
+        raise ValueError("Unsupported repair operation")
+
+    def _retry(self, trigger: str) -> Request:
         """Generate afresh from the public task. Never send the failed draft or any labels."""
         profile = self.job.profile
         parts = [
