@@ -19,6 +19,7 @@ from ..workflow.registry import GENERATORS, LOCAL, NODES, TEXT_NODES
 from .debug import StepTrace
 from .export import public_decision
 from .manifest import digest
+from .node_requests import RETRY_GUIDANCE
 
 _CHECKPOINT_KEY = token_bytes(32)
 
@@ -123,7 +124,9 @@ class RecipePath:
                         for k in ("model", "effort", "temperature", "max_tokens")
                         if k in model
                     },
-                    prompt=node.prompt or templates[node.id],
+                    prompt=RETRY_GUIDANCE
+                    if node.op == "retry-solve"
+                    else node.prompt or templates[node.id],
                     profile_template=templates.get("profile") if job.profile else None,
                 )
                 if node.op in GENERATORS:
@@ -204,7 +207,7 @@ def checkpoint(key: str, job: Job, result: dict, meta: dict) -> Trace | None:
         row = rows.get(node.id) if "nodes" in attempt else attempt
         if not row:
             break
-        if node.op in LOCAL:
+        if NODES[node.op].kind == "check":
             if candidate is None:
                 break
             # Old runs did not store a separate local step. A rejection with

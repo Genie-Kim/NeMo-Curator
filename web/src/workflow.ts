@@ -7,6 +7,12 @@ export type Branch = (typeof branches)[number]
 export const isBranch = (id: string): id is Branch => id === 'solve' || id === 'caption'
 export const branchName = (id: Branch) => (id === 'solve' ? '풀이 경로' : '캡션 경로')
 export const has = (graph: Workflow, id: string) => graph.nodes.some((n) => n.id === id)
+export const repairDetails: Record<string, string> = {
+  'normalize-answer':
+    '질문에서 숫자만 요구하고 답에 수치가 하나일 때 단위나 통화 기호를 정리합니다. 모델을 호출하지 않습니다.',
+  'retry-solve':
+    '근거 누락이나 답안 형식 오류를 발견하면 해당 오류에 맞춰 풀이를 한 번 다시 생성합니다. 정답과 힌트는 전달하지 않습니다.',
+}
 export const stageTitle = (id: string) =>
   id === 'loading'
     ? registry.nodes.loading.title

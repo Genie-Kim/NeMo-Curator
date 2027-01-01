@@ -8,6 +8,8 @@ import {
   Undo2,
   Redo2,
   RotateCcw,
+  Hash,
+  RotateCw,
   Plus,
   Trash2,
   LayoutPanelLeft,
@@ -275,6 +277,13 @@ function Palette({
                 n.role === 'teacher'
                   ? add(n.op, n.title, WandSparkles, '이미지를 보고 문장을 다시 씁니다.')
                   : add(n.op, n.title, ScanSearch, '직접 정한 기준으로 평가합니다.'),
+              )}
+            {Object.values(registry.nodes)
+              .filter((n) => n.tasks.includes(branch) && ['normalize', 'retry'].includes(n.kind))
+              .map((n) =>
+                n.kind === 'normalize'
+                  ? add(n.op, n.title, Hash, '숫자만 요구한 답안을 정리합니다.')
+                  : add(n.op, n.title, RotateCw, '형식이나 근거에 문제가 있을 때 한 번 더 풉니다.'),
               )}
             {stock.map((id) =>
               add(

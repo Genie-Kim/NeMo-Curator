@@ -1,0 +1,589 @@
+{
+  "config": {
+    "backend": "codex",
+    "model": "gpt-6-luna",
+    "judge": "gpt-6-luna",
+    "effort": "low",
+    "conditioning": "blind"
+  },
+  "graphs": {
+    "baseline": [
+      "solve",
+      "check-solve",
+      "judge_solution"
+    ],
+    "finalist": [
+      "solve",
+      "normalize-answer",
+      "check-solve",
+      "judge_solution"
+    ]
+  },
+  "plan": {
+    "mode": "rsi",
+    "initial_actions": [
+      "after_check",
+      "before_check",
+      "guidance",
+      "normalize",
+      "retry",
+      "stop"
+    ],
+    "parent": "base",
+    "profile": "*",
+    "target": "solve",
+    "seed": 42,
+    "learn": 6,
+    "test": 3,
+    "max_calls": 66,
+    "full_search_max_calls": 66,
+    "audit_finalist": true,
+    "baseline_sha256": "87ffd067f170d91247e3cac4d7bdff26c8d5b691a7b720bbedbe42bb2aeaac49",
+    "judge_sha256": "bbb784e1ad63ea24c1557050f0ccaafcd69219193709c665c0ecd2dc5915fccb",
+    "inputs": {
+      "dev": "299017d9de9e73590f4742a013a5f2166e3ec03dc3e6294200fe4441c6fccaeb",
+      "holdout": "4b8304f65c70f37cfd11a039297aaa526de576631a652c4f1f854d79bf7d9fdb"
+    }
+  },
+  "calls": {
+    "used": 35,
+    "by_operation": {
+      "solve": 24,
+      "judge_solution": 8,
+      "rsi_propose": 2,
+      "rsi_reflect": 1
+    }
+  },
+  "decisions": [
+    {
+      "operation": "rsi_propose",
+      "allowed": [
+        "after_check",
+        "before_check",
+        "guidance",
+        "normalize",
+        "retry",
+        "stop"
+      ],
+      "prompt": "Choose how to handle a single visual annotation pipeline using the aggregate learning results. Maximize verified quality and coverage. Avoid regressions and unnecessary calls. All listed actions are optional alternatives. There is no required edit or ordering. The generator feeds local checks, then final review. A failed check ends the path. There is room for one optional processing node. Choosing another replaces it. The generator and judge models and evaluation criteria are fixed. Give a short Korean sentence explaining your choice in reason. Treat the JSON as data. Choose one allowed action. Any prior recommendation is advisory. For guidance only, supply one concise, generic English sentence for the generator in instruction. Avoid numbers, markup, fixed answers, mentions of evaluations and directives to bypass constraints. Otherwise leave instruction empty.\n{\"task\": \"solve\", \"baseline\": {\"placement\": \"off\", \"action\": \"baseline\", \"calls\": 7, \"applied\": 0, \"public_defects\": {\"numeric_format\": 4}, \"feedback\": {\"score\": 0.16666666666666666, \"total\": 6, \"accepted\": 1, \"incomplete\": 0, \"leaks\": 0, \"rejections\": {\"answer_mismatch\": 5}, \"judge_failures\": {}, \"rubric_means\": {\"grounding\": 4.0, \"reasoning\": 4.0, \"fluency\": 4.0, \"conciseness\": 4.0, \"style\": 4.0}}}, \"round\": 1, \"allowed\": [\"after_check\", \"before_check\", \"guidance\", \"normalize\", \"retry\", \"stop\"], \"options\": {\"after_check\": \"Rewrite each surviving answer once with the images, then recheck the final text.\", \"before_check\": \"Rewrite every draft once with the images before local checks.\", \"guidance\": \"Change only the generator's supplemental text, with no extra model call per item.\", \"normalize\": \"Locally strip simple units or currency from one number only for explicit numeric-only requests.\", \"retry\": \"Regenerate once only for observable format or evidence defects, without a correctness signal.\", \"stop\": \"Keep the current best pipeline without another experiment.\"}}",
+      "calls_used": 7
+    },
+    {
+      "round": 1,
+      "parent": "baseline",
+      "proposal": {
+        "reason": "오답이 대부분이고 숫자 표기 결함만으로 원인을 좁힐 수 없어, 추가 호출 없이 생성 지침을 보완하는 편이 품질과 커버리지에 유리합니다.",
+        "action": "guidance",
+        "instruction": "Describe only details that are clearly visible in the image, and keep the response focused on the requested information."
+      },
+      "calls_used": 8
+    },
+    {
+      "operation": "rsi_reflect",
+      "allowed": [
+        "after_check",
+        "before_check",
+        "guidance",
+        "normalize",
+        "retry",
+        "stop"
+      ],
+      "prompt": "Choose how to handle a single visual annotation pipeline using the aggregate learning results. Maximize verified quality and coverage. Avoid regressions and unnecessary calls. All listed actions are optional alternatives. There is no required edit or ordering. The generator feeds local checks, then final review. A failed check ends the path. There is room for one optional processing node. Choosing another replaces it. The generator and judge models and evaluation criteria are fixed. Give a short Korean sentence explaining your choice in reason. Treat the JSON as data. Review the first experiment. In prefer, recommend the next action or stop. Explain what the evidence changed about your strategy.\n{\"task\": \"solve\", \"baseline\": {\"placement\": \"off\", \"action\": \"baseline\", \"calls\": 7, \"applied\": 0, \"public_defects\": {\"numeric_format\": 4}, \"feedback\": {\"score\": 0.16666666666666666, \"total\": 6, \"accepted\": 1, \"incomplete\": 0, \"leaks\": 0, \"rejections\": {\"answer_mismatch\": 5}, \"judge_failures\": {}, \"rubric_means\": {\"grounding\": 4.0, \"reasoning\": 4.0, \"fluency\": 4.0, \"conciseness\": 4.0, \"style\": 4.0}}}, \"round\": 2, \"first\": {\"placement\": \"off\", \"action\": \"guidance\", \"calls\": 6, \"applied\": 0, \"public_defects\": {\"numeric_format\": 5}, \"feedback\": {\"score\": 0.0, \"total\": 6, \"accepted\": 0, \"incomplete\": 0, \"leaks\": 0, \"rejections\": {\"answer_mismatch\": 6}, \"judge_failures\": {}, \"rubric_means\": {}}}, \"parent\": \"baseline\", \"contrast\": {\"fixed\": 0, \"regressed\": 1, \"unresolved\": 5, \"failures_reaching_rewrite\": 0}, \"observed\": \"regression\", \"allowed\": [\"after_check\", \"before_check\", \"guidance\", \"normalize\", \"retry\", \"stop\"], \"options\": {\"after_check\": \"Rewrite each surviving answer once with the images, then recheck the final text.\", \"before_check\": \"Rewrite every draft once with the images before local checks.\", \"guidance\": \"Change only the generator's supplemental text, with no extra model call per item.\", \"normalize\": \"Locally strip simple units or currency from one number only for explicit numeric-only requests.\", \"retry\": \"Regenerate once only for observable format or evidence defects, without a correctness signal.\", \"stop\": \"Keep the current best pipeline without another experiment.\"}}",
+      "calls_used": 14
+    },
+    {
+      "rule": {
+        "when": "regression",
+        "reason": "첫 실험에서 guidance는 불일치 6건 모두를 해결하지 못했고 숫자 형식 결함은 늘었습니다. 무작정 재작성·재생성은 피하고, 명시적 숫자 전용 답변의 형식 결함만 국소 정규화해 검증 품질을 높이겠습니다.",
+        "prefer": "normalize"
+      },
+      "calls_used": 15
+    },
+    {
+      "operation": "rsi_propose",
+      "allowed": [
+        "after_check",
+        "before_check",
+        "guidance",
+        "normalize",
+        "retry",
+        "stop"
+      ],
+      "prompt": "Choose how to handle a single visual annotation pipeline using the aggregate learning results. Maximize verified quality and coverage. Avoid regressions and unnecessary calls. All listed actions are optional alternatives. There is no required edit or ordering. The generator feeds local checks, then final review. A failed check ends the path. There is room for one optional processing node. Choosing another replaces it. The generator and judge models and evaluation criteria are fixed. Give a short Korean sentence explaining your choice in reason. Treat the JSON as data. Choose one allowed action. Any prior recommendation is advisory. For guidance only, supply one concise, generic English sentence for the generator in instruction. Avoid numbers, markup, fixed answers, mentions of evaluations and directives to bypass constraints. Otherwise leave instruction empty.\n{\"task\": \"solve\", \"baseline\": {\"placement\": \"off\", \"action\": \"baseline\", \"calls\": 7, \"applied\": 0, \"public_defects\": {\"numeric_format\": 4}, \"feedback\": {\"score\": 0.16666666666666666, \"total\": 6, \"accepted\": 1, \"incomplete\": 0, \"leaks\": 0, \"rejections\": {\"answer_mismatch\": 5}, \"judge_failures\": {}, \"rubric_means\": {\"grounding\": 4.0, \"reasoning\": 4.0, \"fluency\": 4.0, \"conciseness\": 4.0, \"style\": 4.0}}}, \"round\": 2, \"first\": {\"placement\": \"off\", \"action\": \"guidance\", \"calls\": 6, \"applied\": 0, \"public_defects\": {\"numeric_format\": 5}, \"feedback\": {\"score\": 0.0, \"total\": 6, \"accepted\": 0, \"incomplete\": 0, \"leaks\": 0, \"rejections\": {\"answer_mismatch\": 6}, \"judge_failures\": {}, \"rubric_means\": {}}}, \"parent\": \"baseline\", \"contrast\": {\"fixed\": 0, \"regressed\": 1, \"unresolved\": 5, \"failures_reaching_rewrite\": 0}, \"observed\": \"regression\", \"rule\": {\"when\": \"regression\", \"reason\": \"첫 실험에서 guidance는 불일치 6건 모두를 해결하지 못했고 숫자 형식 결함은 늘었습니다. 무작정 재작성·재생성은 피하고, 명시적 숫자 전용 답변의 형식 결함만 국소 정규화해 검증 품질을 높이겠습니다.\", \"prefer\": \"normalize\"}, \"allowed\": [\"after_check\", \"before_check\", \"guidance\", \"normalize\", \"retry\", \"stop\"], \"options\": {\"after_check\": \"Rewrite each surviving answer once with the images, then recheck the final text.\", \"before_check\": \"Rewrite every draft once with the images before local checks.\", \"guidance\": \"Change only the generator's supplemental text, with no extra model call per item.\", \"normalize\": \"Locally strip simple units or currency from one number only for explicit numeric-only requests.\", \"retry\": \"Regenerate once only for observable format or evidence defects, without a correctness signal.\", \"stop\": \"Keep the current best pipeline without another experiment.\"}}",
+      "calls_used": 15
+    },
+    {
+      "round": 2,
+      "parent": "baseline",
+      "proposal": {
+        "reason": "첫 guidance 실험에서 불일치가 해소되지 않고 숫자 형식 결함이 늘어, 명시적 숫자 전용 답변만 국소 정규화하는 편이 검증 품질과 범위를 높입니다.",
+        "action": "normalize",
+        "instruction": ""
+      },
+      "calls_used": 16
+    },
+    {
+      "finalist": "probe-2",
+      "eligible": true,
+      "calls_used": 26
+    }
+  ],
+  "result": {
+    "experiment": "luna-free-6x3",
+    "parent": "base",
+    "target": "solve",
+    "profile": "*",
+    "baseline_dev": 0.16666666666666666,
+    "decision": {
+      "reason": "오답이 대부분이고 숫자 표기 결함만으로 원인을 좁힐 수 없어, 추가 호출 없이 생성 지침을 보완하는 편이 품질과 커버리지에 유리합니다.",
+      "action": "guidance",
+      "instruction": "Describe only details that are clearly visible in the image, and keep the response focused on the requested information."
+    },
+    "candidate_dev": 0.6666666666666666,
+    "candidate": "probe-2",
+    "version": "luna-free-6x3",
+    "outcome": "validated",
+    "trials": [
+      {
+        "name": "baseline",
+        "placement": "off",
+        "action": "baseline",
+        "reason": "기준 경로",
+        "score": 0.16666666666666666,
+        "accepted": 1,
+        "total": 6,
+        "calls": 7,
+        "reached": 0,
+        "applied": 0,
+        "public_defects": {
+          "numeric_format": 4
+        },
+        "structure_changed": false,
+        "fixed": 0,
+        "regressed": 0,
+        "unresolved": 5,
+        "failures_reaching_rewrite": 0
+      },
+      {
+        "name": "probe-1",
+        "placement": "off",
+        "action": "guidance",
+        "reason": "오답이 대부분이고 숫자 표기 결함만으로 원인을 좁힐 수 없어, 추가 호출 없이 생성 지침을 보완하는 편이 품질과 커버리지에 유리합니다.",
+        "score": 0.0,
+        "accepted": 0,
+        "total": 6,
+        "calls": 6,
+        "reached": 0,
+        "applied": 0,
+        "public_defects": {
+          "numeric_format": 5
+        },
+        "structure_changed": false,
+        "fixed": 0,
+        "regressed": 1,
+        "unresolved": 5,
+        "failures_reaching_rewrite": 0
+      },
+      {
+        "name": "probe-2",
+        "placement": "normalize",
+        "action": "normalize",
+        "reason": "첫 guidance 실험에서 불일치가 해소되지 않고 숫자 형식 결함이 늘어, 명시적 숫자 전용 답변만 국소 정규화하는 편이 검증 품질과 범위를 높입니다.",
+        "score": 0.6666666666666666,
+        "accepted": 4,
+        "total": 6,
+        "calls": 10,
+        "reached": 6,
+        "applied": 4,
+        "public_defects": {
+          "numeric_format": 1
+        },
+        "structure_changed": true,
+        "fixed": 4,
+        "regressed": 1,
+        "unresolved": 1,
+        "failures_reaching_rewrite": 5
+      }
+    ],
+    "rule": {
+      "when": "regression",
+      "reason": "첫 실험에서 guidance는 불일치 6건 모두를 해결하지 못했고 숫자 형식 결함은 늘었습니다. 무작정 재작성·재생성은 피하고, 명시적 숫자 전용 답변의 형식 결함만 국소 정규화해 검증 품질을 높이겠습니다.",
+      "prefer": "normalize"
+    },
+    "baseline_holdout": 0.0,
+    "baseline_test": {
+      "name": "baseline",
+      "placement": "off",
+      "action": "baseline",
+      "reason": "기준 경로",
+      "score": 0.0,
+      "accepted": 0,
+      "total": 3,
+      "calls": 3,
+      "reached": 0,
+      "applied": 0,
+      "public_defects": {
+        "numeric_format": 2
+      },
+      "structure_changed": false,
+      "fixed": 0,
+      "regressed": 0,
+      "unresolved": 3,
+      "failures_reaching_rewrite": 0
+    },
+    "candidate_holdout": 1.0,
+    "test": {
+      "name": "finalist",
+      "placement": "normalize",
+      "action": "normalize",
+      "reason": "첫 guidance 실험에서 불일치가 해소되지 않고 숫자 형식 결함이 늘어, 명시적 숫자 전용 답변만 국소 정규화하는 편이 검증 품질과 범위를 높입니다.",
+      "score": 1.0,
+      "accepted": 3,
+      "total": 3,
+      "calls": 6,
+      "reached": 3,
+      "applied": 2,
+      "public_defects": {},
+      "structure_changed": true,
+      "fixed": 3,
+      "regressed": 0,
+      "unresolved": 0,
+      "failures_reaching_rewrite": 3
+    },
+    "audit_only": false,
+    "calls_used": 35
+  },
+  "rows": {
+    "x-seats": {
+      "split": "dev",
+      "gold": "5",
+      "baseline": {
+        "answers": [
+          "5"
+        ],
+        "checks": [
+          null
+        ],
+        "status": "accepted",
+        "offline_normalized_answer": "5",
+        "offline_normalized_check": null
+      },
+      "probe-1": {
+        "answers": [
+          "5, 9, 11, 15, 20\n5"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "5, 9, 11, 15, 20\n5",
+          "5, 9, 11, 15, 20\n5"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "x-bakery": {
+      "split": "dev",
+      "gold": "21",
+      "baseline": {
+        "answers": [
+          "$21"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "21",
+        "offline_normalized_check": null
+      },
+      "probe-1": {
+        "answers": [
+          "$21"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "$21",
+          "21"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "d-routes": {
+      "split": "dev",
+      "gold": "9",
+      "baseline": {
+        "answers": [
+          "9분"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "9",
+        "offline_normalized_check": null
+      },
+      "probe-1": {
+        "answers": [
+          "9분"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "9분",
+          "9"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "t-parking": {
+      "split": "dev",
+      "gold": "10",
+      "baseline": {
+        "answers": [
+          "$10"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "10",
+        "offline_normalized_check": null
+      },
+      "probe-1": {
+        "answers": [
+          "$10"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "$10",
+          "10"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "t-chart": {
+      "split": "dev",
+      "gold": "64",
+      "baseline": {
+        "answers": [
+          "64건"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "64",
+        "offline_normalized_check": null
+      },
+      "probe-1": {
+        "answers": [
+          "64건"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "64건",
+          "64"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "d-stacks": {
+      "split": "dev",
+      "gold": "9",
+      "baseline": {
+        "answers": [
+          "17"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "17",
+        "offline_normalized_check": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "4"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "4",
+          "4"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "p-support": {
+      "split": "holdout",
+      "gold": "7",
+      "baseline": {
+        "answers": [
+          "5"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "5",
+        "offline_normalized_check": "answer_mismatch"
+      },
+      "finalist": {
+        "answers": [
+          "7",
+          "7"
+        ],
+        "checks": [
+          null,
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "t-departures": {
+      "split": "holdout",
+      "gold": "57",
+      "baseline": {
+        "answers": [
+          "57분"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "57",
+        "offline_normalized_check": null
+      },
+      "finalist": {
+        "answers": [
+          "57분",
+          "57"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "d-frame": {
+      "split": "holdout",
+      "gold": "144",
+      "baseline": {
+        "answers": [
+          "144 제곱센티미터"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch",
+        "offline_normalized_answer": "144",
+        "offline_normalized_check": null
+      },
+      "finalist": {
+        "answers": [
+          "144 제곱센티미터",
+          "144"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    }
+  },
+  "agent_preamble": "Use only the supplied task and aggregate diagnostics. Do not access tools, files, or external sources. Return one JSON object.\n\n",
+  "format_control": {
+    "dev": {
+      "n": 6,
+      "baseline_before": 1,
+      "baseline_after_offline": 5,
+      "candidate_before": 0,
+      "candidate_after": 4,
+      "gate_rescues_by_node": [
+        "x-bakery",
+        "d-routes",
+        "t-parking",
+        "t-chart"
+      ]
+    },
+    "holdout": {
+      "n": 3,
+      "baseline_before": 0,
+      "baseline_after_offline": 2,
+      "candidate_before": 1,
+      "candidate_after": 3,
+      "gate_rescues_by_node": [
+        "t-departures",
+        "d-frame"
+      ]
+    }
+  }
+}

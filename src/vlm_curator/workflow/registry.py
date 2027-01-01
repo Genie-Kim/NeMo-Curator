@@ -4,7 +4,9 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 Task = Literal["solve", "caption"]
-Kind = Literal["input", "output", "generate", "rewrite", "check", "review", "conditions"]
+Kind = Literal[
+    "input", "output", "generate", "rewrite", "normalize", "retry", "check", "review", "conditions"
+]
 Role = Literal["teacher", "judge"]
 MAX_NODES = 32
 MAX_RANGES = 2
@@ -28,7 +30,7 @@ class NodeSpec:
 
     @property
     def role(self) -> Role | None:
-        if self.kind in ("generate", "rewrite"):
+        if self.kind in ("generate", "rewrite", "retry"):
             return "teacher"
         if self.kind in ("review", "conditions"):
             return "judge"
@@ -39,13 +41,22 @@ class NodeSpec:
         """Numbered instances take their own instruction and optional model."""
         return bool(self.instruction)
 
+    @property
+    def outputs_text(self) -> bool:
+        return self.kind in ("generate", "rewrite", "normalize", "retry")
+
     def output(self, task: Task) -> str:
-        if self.kind in ("generate", "rewrite"):
+        if self.outputs_text:
             return task
         return "decision"
 
     def describe(self) -> dict:
-        return {**asdict(self), "role": self.role, "repeated": self.repeated}
+        return {
+            **asdict(self),
+            "role": self.role,
+            "repeated": self.repeated,
+            "outputs_text": self.outputs_text,
+        }
 
 
 # Declarative, built into the package. No dynamic imports from untrusted recipes.
@@ -53,6 +64,8 @@ _SPECS = (
     NodeSpec("loading", "입력 데이터", "input"),
     NodeSpec("solve", "풀이 생성", "generate", ("solve",)),
     NodeSpec("caption", "캡션 생성", "generate", ("caption",)),
+    NodeSpec("normalize-answer", "숫자 답안 정리", "normalize", ("solve",)),
+    NodeSpec("retry-solve", "오류별 재생성", "retry", ("solve",)),
     NodeSpec("check-solve", "풀이 규칙 검사", "check", ("solve",)),
     NodeSpec("check-caption", "캡션 규칙 검사", "check", ("caption",)),
     NodeSpec("judge_solution", "풀이 검수", "review", ("solve",)),
@@ -76,8 +89,8 @@ _SPECS = (
 )
 NODES = {s.op: s for s in _SPECS}
 GENERATORS = frozenset(op for op, spec in NODES.items() if spec.kind == "generate")
-LOCAL = frozenset(op for op, spec in NODES.items() if spec.kind == "check")
-TEXT_NODES = frozenset(op for op, spec in NODES.items() if spec.role == "teacher")
+LOCAL = frozenset(op for op, spec in NODES.items() if spec.kind in ("check", "normalize"))
+TEXT_NODES = frozenset(op for op, spec in NODES.items() if spec.outputs_text)
 MODEL_NODES = frozenset(op for op, spec in NODES.items() if spec.role and not spec.repeated)
 
 

@@ -51,7 +51,7 @@ def read(path: Path, key: str, job: Job) -> Trace | None:
         previous = None
         steps = []
         for row in entry.steps:
-            if node_spec(row.id).role == "teacher":
+            if node_spec(row.id).outputs_text:
                 output = schema.model_validate(row.output).model_dump()
             else:
                 output = public_decision(row.output)
@@ -80,7 +80,7 @@ def write(path: Path, trace: Trace, job: Job) -> None:
                 id=s.id,
                 signature=s.signature,
                 model=s.view.get("model"),
-                output=s.candidate if node_spec(s.id).role == "teacher" else s.view["output"],
+                output=s.candidate if node_spec(s.id).outputs_text else s.view["output"],
                 rejection=s.view.get("rejection"),
             )
             for s in trace.steps

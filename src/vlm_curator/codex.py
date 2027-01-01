@@ -21,6 +21,10 @@ _PROPOSAL_GUARD = (
     "Improve annotation instructions using only the supplied task and aggregate diagnostics. "
     "Do not access tools, files, or external sources. Return one JSON object.\n\n"
 )
+_RSI_GUARD = (
+    "Use only the supplied task and aggregate diagnostics. "
+    "Do not access tools, files, or external sources. Return one JSON object.\n\n"
+)
 
 
 class CodexBackend:
@@ -91,7 +95,11 @@ class CodexBackend:
             try:
                 result = subprocess.run(
                     [*command, "-"],
-                    input=(_PROPOSAL_GUARD if request.operation == "propose" else _GUARD)
+                    input={
+                        "propose": _PROPOSAL_GUARD,
+                        "rsi_propose": _RSI_GUARD,
+                        "rsi_reflect": _RSI_GUARD,
+                    }.get(request.operation, _GUARD)
                     + request.prompt,
                     cwd=tmp,
                     text=True,

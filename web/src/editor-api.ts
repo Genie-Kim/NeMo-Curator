@@ -44,7 +44,7 @@ export type Recipe = Draft & {
     created_at?: number
     note?: string
     node_count?: number
-    source: 'base' | 'manual' | 'optimizer'
+    source: 'base' | 'manual' | 'optimizer' | 'rsi'
   }[]
 }
 

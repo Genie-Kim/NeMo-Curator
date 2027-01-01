@@ -193,7 +193,14 @@ export function Versions({
                     {base?.version === v.name && <small>편집 기준</small>}
                   </h3>
                   <small>
-                    {{ base: '기본 파일', manual: '직접 저장', optimizer: 'Optimizer' }[v.source]}
+                    {
+                      {
+                        base: '기본 파일',
+                        manual: '직접 저장',
+                        optimizer: 'Optimizer',
+                        rsi: 'AI 최적화',
+                      }[v.source]
+                    }
                     {v.created_at && ' · ' + date(v.created_at)}
                     {v.node_count && ' · 노드 ' + v.node_count + '개'}
                     {v.parent && (

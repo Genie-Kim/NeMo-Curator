@@ -20,7 +20,7 @@ class Generation(BaseModel):
 
     @model_validator(mode="after")
     def paired_draw(self):
-        if node_spec(self.node_id).role != "teacher":
+        if not node_spec(self.node_id).outputs_text:
             raise ValueError("Generation trace must refer to a text-producing node")
         if (self.range_id is None) != (self.draw_index is None):
             raise ValueError("A rollout generation needs both range_id and draw_index")

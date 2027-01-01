@@ -185,17 +185,14 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         )
         return Response(data, media_type=mime)
 
-    def trial_status(request):
-        params = request.path_params
-        ds = catalog.dataset(params["dataset"])
-        return JSONResponse(editor.status(ds, params.get("token"), stop=request.method == "POST"))
+    def job_status(action):
+        def status(request):
+            params = request.path_params
+            ds = catalog.dataset(params["dataset"])
+            info = editor.status(ds, action, params.get("token"), stop=request.method == "POST")
+            return JSONResponse(info)
 
-    def debug_status(request):
-        params = request.path_params
-        ds = catalog.dataset(params["dataset"])
-        return JSONResponse(
-            editor.status(ds, params["token"], stop=request.method == "POST", debug=True)
-        )
+        return status
 
     async def edit(request):
         body = await bounded_body(request, MAX_EDITOR_BYTES)
@@ -204,7 +201,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         action = request.url.path.rsplit("/", 1)[-1]
         ds = await run_in_threadpool(catalog.dataset, request.path_params["dataset"])
         result = await run_in_threadpool(editor.mutate, ds, action, body)
-        return JSONResponse(result, status_code=202 if action in {"trials", "debug"} else 200)
+        return JSONResponse(result, status_code=202 if action in Editor.ACTIONS else 200)
 
     async def control(request):
         start = request.url.path.endswith("/start")
@@ -233,11 +230,13 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         Route(DATASET + "/recipe", read_recipe),
         Route(DATASET + "/choices", choices),
         Route(DATASET + "/choices/{job:int}/images/{index:int}", preview_image),
-        Route(DATASET + "/trials", trial_status),
-        Route(DATASET + "/trials/{token}", trial_status),
-        Route(DATASET + "/trials/{token}/stop", trial_status, methods=["POST"]),
-        Route(DATASET + "/debug/{token}", debug_status),
-        Route(DATASET + "/debug/{token}/stop", debug_status, methods=["POST"]),
+        Route(DATASET + "/trials", job_status("trials")),
+        Route(DATASET + "/rsi", job_status("rsi")),
+        *(
+            Route(DATASET + "/" + action + suffix, job_status(action), methods=[method])
+            for action in Editor.ACTIONS
+            for suffix, method in (("/{token}", "GET"), ("/{token}/stop", "POST"))
+        ),
         *(
             Route(DATASET + suffix, edit, methods=["POST"])
             for suffix in (
@@ -245,6 +244,8 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
                 "/activate",
                 "/trials",
                 "/debug",
+                "/rsi",
+                "/rsi-plan",
                 "/debug/inspect",
                 "/debug/pin",
             )

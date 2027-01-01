@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             prompts = Prompts(conditioning=args.conditioning, profiled=args.profiles)
             prompts.save(args.output)
             return 0
-        if args.command in ("dataset", "optimize"):
+        if args.command in ("dataset", "optimize", "rsi"):
             result = dataset_cli.dispatch(args)
         elif args.command == "debug":
             result = debug_cli.dispatch(args)
@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
-        if args.command == "optimize":
+        if args.command in ("optimize", "rsi"):
             print(
                 "Search interrupted. Start a new experiment with a different --name.",
                 file=sys.stderr,

@@ -7,6 +7,7 @@ import { Effort, NumberField, patchPipeline, type NodeEditorProps } from './node
 import { ProfileEditor } from './node/ProfileEditor'
 import { TemplateEditor } from './node/TemplateEditor'
 import { CopyText, Notice } from './ui'
+import { repairDetails } from './workflow'
 import './node-editor.css'
 
 export function NodeEditor(props: NodeEditorProps) {
@@ -16,14 +17,16 @@ export function NodeEditor(props: NodeEditorProps) {
   const custom = !!node && spec?.repeated
   const role = spec?.role
   const teacher = role === 'teacher'
-  const [tab, setTab] = useState('prompt')
+  const repair = repairDetails[stage]
+  const [tab, setTab] = useState(repair ? 'model' : 'prompt')
   const tabs = [
-    { id: 'prompt', title: '프롬프트', icon: FileText },
+    ...(!repair ? [{ id: 'prompt', title: '프롬프트', icon: FileText }] : []),
     { id: 'model', title: '모델 설정', icon: SlidersHorizontal },
     ...(teacher ? [{ id: 'profiles', title: '출력 프로필', icon: WholeWord }] : []),
   ]
   return (
     <section className="node-editor">
+      {repair && <Notice>{repair}</Notice>}
       {role ? (
         <>
           <div className="switch" role="group" aria-label="노드 편집 항목">
@@ -76,7 +79,7 @@ export function NodeEditor(props: NodeEditorProps) {
           {tab === 'profiles' && teacher && <ProfileEditor {...props} />}
         </>
       ) : (
-        <PipelineFields {...props} />
+        !repair && <PipelineFields {...props} />
       )}
     </section>
   )

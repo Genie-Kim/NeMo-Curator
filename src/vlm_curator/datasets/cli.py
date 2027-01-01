@@ -50,6 +50,20 @@ def register(commands, positive) -> None:
     optimize = commands.add_parser(
         "optimize", help="search teacher prompts on dev and verify on holdout"
     )
+    rsi = commands.add_parser("rsi", help="optimize a pipeline with two agent-guided probes")
+    rsi.add_argument("root", type=Path)
+    rsi.add_argument("--version", help="start from this version instead of the active recipe")
+    rsi.add_argument("--learn", type=positive, default=6, help="distinct dev samples")
+    rsi.add_argument("--test", type=positive, default=3, help="reserved holdout samples")
+    rsi.add_argument("--max-calls", type=positive)
+    rsi.add_argument("--seed", type=int)
+    rsi.add_argument("--name", help="experiment and potential inactive version name")
+    rsi.add_argument("--plan", action="store_true", help="check sample counts and call budget")
+    rsi.add_argument(
+        "--audit-finalist",
+        action="store_true",
+        help="also compare a non-improving finalist once on holdout, never promote it",
+    )
     for action in (check, generate, optimize):
         action.add_argument("root", type=Path)
         action.add_argument("--version", help="default: active workflow version")
@@ -69,6 +83,21 @@ def register(commands, positive) -> None:
 
 
 def dispatch(args: argparse.Namespace) -> dict:
+    if args.command == "rsi":
+        from ..optimizer.rsi import PipelineExperiment
+
+        ds = Dataset(args.root)
+        settings = SearchSettings.load(ds.optimizer_path, seed=args.seed, max_calls=args.max_calls)
+        experiment = PipelineExperiment(
+            ds,
+            learn=args.learn,
+            test=args.test,
+            version=args.version,
+            max_calls=settings.max_calls,
+            seed=settings.seed,
+            audit_finalist=args.audit_finalist,
+        )
+        return experiment.execute(args.name, plan_only=args.plan)
     if args.command == "optimize":
         dataset = Dataset(args.root)
         settings = SearchSettings.load(

@@ -78,9 +78,7 @@ def _execute(args: argparse.Namespace, ds: Dataset, cache: Path) -> dict:
         profile = original.profile.name
     job = variant(original, config, profile)
     path = RecipePath.for_job(job, config.model_dump(mode="json"), prompts.templates)
-    node = args.node or next(
-        n.id for n in reversed(path.nodes) if node_spec(n.id).role == "teacher"
-    )
+    node = args.node or next(n.id for n in reversed(path.nodes) if node_spec(n.id).outputs_text)
     if node not in path.signatures:
         raise ValueError("Choose a node in the sample's path: " + ", ".join(path.signatures))
 

@@ -148,7 +148,8 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
     attempts = result.get("attempts", [])
     pipeline = config["pipeline"]
     teacher = config["teacher"]
-    models = [pipeline.get("node_models", {}).get(job.task, teacher)["model"]]
+    builtins = pipeline.get("node_models", {})
+    models = [builtins.get(job.task, teacher)["model"]]
     text = ""
     if attempts and (candidate := attempts[-1].get("candidate")):
         workflow = pipeline.get("workflow") or {}
@@ -156,6 +157,8 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
         for node in attempts[-1].get("nodes", []):
             if node["id"].startswith("rewrite-") and node.get("candidate"):
                 models.append(overrides[node["id"]]["model"])
+            elif node["id"] == "retry-solve" and node.get("applied"):
+                models.append(builtins.get("retry-solve", teacher)["model"])
         text = preview_text(job, candidate)
     return {
         "status": result["status"],

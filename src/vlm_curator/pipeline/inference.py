@@ -14,6 +14,7 @@ from ..conditioning import check_conditions, leaks_reference
 from ..config import PipelineSettings
 from ..models import Job
 from ..quality.policies import check_candidate
+from ..quality.repair import normalize_answer, repair_trigger
 from ..recipe import (
     Caption,
     ConditionReview,
@@ -161,7 +162,26 @@ class Generator:
             step = {"id": node.id}
             if "nodes" in record:
                 record["nodes"].append(step)
-            if local:
+            if node.op in {"normalize-answer", "retry-solve"}:
+                sample = inputs.job.sample
+                if node.op == "normalize-answer":
+                    answer = normalize_answer(sample.question, candidate.answer)
+                    trigger = "numeric_format" if answer != candidate.answer else None
+                else:
+                    trigger = repair_trigger(
+                        sample.question, candidate, len(inputs.images), sample.requires_both
+                    )
+                step["applied"] = bool(trigger)
+                if not trigger:
+                    report(node.id, attempt)
+                    with debug.trace(node, record, feedback) if debug else nullcontext() as trace:
+                        step["candidate"] = record["candidate"]
+                        if trace:
+                            trace.output = step["candidate"]
+                    continue
+                step["trigger"] = trigger
+
+            if NODES[node.op].kind == "check":
                 report("check", attempt)
                 with debug.trace(node, record, feedback) if debug else nullcontext() as trace:
                     reason = self._check(candidate, inputs.job, record)
@@ -170,7 +190,11 @@ class Generator:
                 state.checked = True
             else:
                 stage = node.id
-                if candidate is None:
+                if stage == "normalize-answer":
+                    request = None
+                elif stage == "retry-solve":
+                    request = inputs.retry(trigger)
+                elif candidate is None:
                     request = inputs.generate(
                         stage,
                         attempt=attempt,
@@ -181,11 +205,14 @@ class Generator:
                     request = inputs.downstream(node, candidate)
                 report(stage, attempt)
                 with (
-                    debug.trace(node, record, feedback, request.prompt)
+                    debug.trace(node, record, feedback, request.prompt if request else None)
                     if debug
                     else nullcontext() as trace
                 ):
-                    result = request.schema.model_validate(self.backend.generate(request))
+                    if request is None:
+                        result = candidate.model_copy(update={"answer": answer})
+                    else:
+                        result = request.schema.model_validate(self.backend.generate(request))
                     output = result.model_dump()
                     if trace:
                         trace.output = output

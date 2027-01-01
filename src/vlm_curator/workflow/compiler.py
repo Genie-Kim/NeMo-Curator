@@ -107,7 +107,7 @@ def compile_plan(settings: PipelineSettings, *, scored: bool = False) -> Executi
     reviewed = set()
     for node in path:
         contract = NODES[node.op]
-        if contract.role == "teacher":
+        if contract.outputs_text:
             reviewed.clear()
         if contract.kind == "review" and (not scored or not contract.repeated):
             reviewed.add(required[0])

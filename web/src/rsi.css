@@ -1,0 +1,58 @@
+dialog.rsi-dialog {
+  width: min(560px, 94vw);
+  word-break: keep-all;
+}
+.rsi-dialog form label small {
+  font-weight: 450;
+}
+.rsi-dialog .graph-summary {
+  gap: 6px;
+}
+.rsi-dialog .graph-summary strong {
+  color: var(--primary);
+  font-size: 15px;
+}
+.rsi-dialog .between {
+  flex-wrap: wrap;
+}
+.rsi-row {
+  padding: 13px 0;
+  font-size: 14px;
+}
+.rsi-row + .rsi-row {
+  border-top: 1px solid var(--line);
+}
+.rsi-row b span {
+  background: var(--tint);
+  color: var(--primary);
+  font-size: 12px;
+  margin-left: 8px;
+  padding: 3px 7px;
+  border-radius: 5px;
+}
+.rsi-row p {
+  margin-top: 5px;
+  color: var(--muted);
+}
+.rsi-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 13px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.rsi-rule {
+  border-left: 3px solid var(--primary);
+  padding-left: 12px;
+  font-size: 14px;
+}
+
+@media (max-width: 560px) {
+  .rsi-dialog .dialog-body {
+    gap: 12px;
+    padding: 16px;
+  }
+  .rsi-row {
+    padding: 10px 0;
+  }
+}

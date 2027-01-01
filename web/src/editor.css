@@ -363,7 +363,7 @@ dialog.trial-dialog {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .edit-bar > .actions:last-child > .primary:nth-child(odd) {
-    grid-column: span 2;
+    grid-column: 1 / -1;
   }
   .trial-pick,
   .comparison {

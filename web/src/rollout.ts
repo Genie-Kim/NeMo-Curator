@@ -48,7 +48,7 @@ export function rangePath(graph: Workflow, spec: Rollout) {
 export function outputKind(graph: Workflow, output: string) {
   const node = graph.nodes.find((n) => n.id === output)
   if (!node) return null
-  if (registry.nodes[node.op]?.role === 'teacher')
+  if (registry.nodes[node.op]?.outputs_text)
     return path(graph, 'solve').includes(output) ? 'solve' : 'caption'
   return 'decision'
 }

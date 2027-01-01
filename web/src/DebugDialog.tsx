@@ -19,6 +19,7 @@ import { TrialImages, TrialSample } from './TrialSample'
 import type { DebugSession, Mode } from './debug-api'
 import { DebugResults } from './DebugResults'
 import { maxCalls, segment } from './rollout'
+import { repairDetails } from './workflow'
 import './debug.css'
 
 const modes = [
@@ -130,7 +131,7 @@ export function DebugDialog({ session: d, url, dataset, draft, demo, close, edit
       <div className="actions">
         <button disabled={busy} onClick={() => edit(info.node)}>
           <PencilLine size={15} />
-          {local ? '설정 편집' : '프롬프트 편집'}
+          {repairDetails[info.node] ? '노드 설정' : local ? '설정 편집' : '프롬프트 편집'}
         </button>
         <button
           className="primary"

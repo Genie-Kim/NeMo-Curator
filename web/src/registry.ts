@@ -7,6 +7,7 @@ type NodeContract = {
   tasks: string[]
   role: ModelRole | null
   repeated: boolean
+  outputs_text: boolean
   instruction: string
 }
 type RuleContract = {

@@ -44,6 +44,9 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
     try:
         body = json.loads(payload)
         op = body["response_format"]["json_schema"]["name"]
+        # A fresh retry receives the same public task, without a candidate.
+        if op == "retry-solve":
+            op = "solve"
         blocks = body["messages"][0]["content"]
         images = tuple(
             sha256(base64.b64decode(block["image_url"]["url"].split(",", 1)[1])).hexdigest()

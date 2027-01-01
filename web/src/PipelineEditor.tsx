@@ -1,6 +1,6 @@
 import { registry } from './registry'
 import { useEffect, useMemo, useState } from 'react'
-import { Bug, History, Save, FlaskConical, PencilLine, Layers3, ListFilter } from 'lucide-react'
+import { Bug, History, Save, FlaskConical, PencilLine, Layers3, ListFilter, Sparkles } from 'lucide-react'
 import { datasetUrl, type Detail, useData, type Workflow } from './api'
 import { draftOf, type Draft, type Recipe } from './editor-api'
 import { Dialog, Notice, Wait } from './ui'
@@ -13,6 +13,8 @@ import { TrialDialog, useTrial } from './Trial'
 import { DebugDialog } from './DebugDialog'
 import { useDebug } from './debug-api'
 import { rolloutIssue } from './rollout'
+import { RsiDialog } from './RsiDialog'
+import { useRsi } from './rsi-api'
 import { RolloutEditor } from './RolloutEditor'
 import { CurationEditor } from './CurationEditor'
 
@@ -130,7 +132,7 @@ function Editing({
     draft.settings.pipeline.workflow!.nodes.some((n) => n.id === initial) ? initial : '',
   )
   const [panel, open] = useState<
-    'save' | 'versions' | 'trial' | 'debug' | 'rollout' | 'curation' | ''
+    'save' | 'versions' | 'trial' | 'debug' | 'rollout' | 'curation' | 'rsi' | ''
   >('')
   const [message, tell] = useState(
     initial && !node
@@ -141,6 +143,7 @@ function Editing({
   const invalidRollout = rolloutIssue(workflow!, rollouts)
   const issue = workflowError(workflow!) || invalidRollout
   const trial = useTrial(url)
+  const rsi = useRsi(url)
   const debug = useDebug(url, draft, panel === 'debug')
   const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
   const active = dataset.active || base.active
@@ -179,7 +182,7 @@ function Editing({
   const dismiss = () => open('')
   const test = (
     <button
-      disabled={(!!issue || debug.busy) && !trial.busy}
+      disabled={(!!issue || debug.busy || rsi.busy) && !trial.busy}
       title={issue || undefined}
       onClick={() => open('trial')}
     >
@@ -189,7 +192,7 @@ function Editing({
   )
   const debugButton = node !== 'loading' && node !== 'exporting' && (
     <button
-      disabled={(!!issue || trial.busy) && !debug.busy}
+      disabled={(!!issue || trial.busy || rsi.busy) && !debug.busy}
       title={issue || (trial.busy ? '샘플 테스트가 끝난 후 실행하세요.' : undefined)}
       onClick={() => {
         debug.open(node)
@@ -252,6 +255,10 @@ function Editing({
             </button>
             {debugButton}
             {test}
+            <button disabled={(trial.busy || debug.busy) && !rsi.busy} onClick={() => open('rsi')}>
+              <Sparkles size={16} />
+              {rsi.busy ? '최적화 진행 중' : 'AI로 최적화'}
+            </button>
             {save}
           </div>
         </div>
@@ -357,6 +364,20 @@ function Editing({
           message={message}
           discard={confirmDiscard}
           loaded={replace}
+        />
+      )}
+      {panel === 'rsi' && (
+        <RsiDialog
+          url={url}
+          draft={draft}
+          demo={demo}
+          issue={issue || dataset.backend_issue}
+          session={rsi}
+          close={dismiss}
+          versions={() => {
+            tell('')
+            open('versions')
+          }}
         />
       )}
       {panel === 'trial' && (

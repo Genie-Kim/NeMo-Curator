@@ -17,7 +17,7 @@ export function WorkflowSummary({
       {branches.map((branch) => {
         const ids = path(graph, branch)
         if (!ids.length) return null
-        const last = ids.reduce((at, id, i) => (contract(id)?.kind === 'rewrite' ? i : at), 0)
+        const last = ids.reduce((at, id, i) => (contract(id)?.outputs_text ? i : at), 0)
         const final = ids.slice(last + 1)
         const missing = []
         if (!final.some((id) => contract(id)?.kind === 'review'))
@@ -34,8 +34,8 @@ export function WorkflowSummary({
             <p>{ids.map(label).join(' → ')}</p>
             {!!missing.length && (
               <Notice>
-                최종 문장에는 {missing.join(' 및 ')} 단계가 없습니다. 운영 실행에는 마지막 생성 또는
-                다듬기 뒤에 해당 검수를 추가하세요.
+                최종 문장에는 {missing.join(' 및 ')} 단계가 없습니다. 운영 실행에는 문장을
+                마지막으로 생성하거나 수정한 노드 뒤에 해당 검수를 추가하세요.
               </Notice>
             )}
           </section>

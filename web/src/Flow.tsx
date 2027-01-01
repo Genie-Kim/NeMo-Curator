@@ -29,6 +29,8 @@ import {
   Sparkles,
   ListChecks,
   FileText,
+  Hash,
+  RotateCw,
   Code2,
   Maximize2,
   X,
@@ -56,6 +58,7 @@ import {
   connect,
   has,
   path,
+  repairDetails,
   stageTitle,
   workflowError,
   type Wire,
@@ -162,6 +165,15 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
             : 'pretrain.jsonl') +
         '에 저장합니다. 후보와 검수 내역은 audit.jsonl에 기록합니다.',
     }
+  if (op === 'normalize-answer')
+    return {
+      ...base,
+      group: 'local',
+      icon: Hash,
+      hint: '숫자만 요청한 질문',
+      role: 'Local',
+      explanation: repairDetails[op],
+    }
   if (op.startsWith('check-')) {
     const qa = op === 'check-solve'
     return {
@@ -184,6 +196,8 @@ function describe(config: Config, node: WorkflowNode, run?: Run | null): Step {
   const teacher = registry.nodes[op]?.role === 'teacher'
   const model = node.model || p.node_models?.[id] || (teacher ? config.teacher : config.judge)
   const llm = { ...base, model, hint: model.model, role: teacher ? 'Teacher' : 'Judge' }
+  if (op === 'retry-solve')
+    return { ...llm, group: 'rewrite', icon: RotateCw, explanation: repairDetails[op] }
   if (op === 'solve' || op === 'caption')
     return {
       ...llm,

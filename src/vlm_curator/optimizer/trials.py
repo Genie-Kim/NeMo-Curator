@@ -3,7 +3,7 @@
 from collections import Counter
 from copy import deepcopy
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -129,7 +129,9 @@ class TrialSet:
         self.repeats = repeats
         self.max_calls = repeats * self.jobs * calls
 
-    def measure(self, prompts: Prompts, output: Path, backend: Meter) -> dict:
+    def measure(
+        self, prompts: Prompts, output: Path, backend: Meter, *, stop: Event | None = None
+    ) -> dict:
         audits = []
         for i in range(self.repeats):
             path = output if self.repeats == 1 else output / f"repeat-{i + 1:03d}"
@@ -139,8 +141,11 @@ class TrialSet:
                 path,
                 backend=backend,
                 prompts=scored(prompts),
+                stop=stop,
                 expected_input=self.plan["input_sha256"],
             )
+            if stop is not None and stop.is_set():
+                raise InterruptedError("Optimization interrupted")
             if result["counts"].get("failed") or result["counts"].get("pending"):
                 raise BackendError(f"Incomplete evaluation in {path}. Check failed.jsonl")
             audits.append(path / "audit.jsonl")

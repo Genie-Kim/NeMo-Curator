@@ -1,0 +1,473 @@
+{
+  "config": {
+    "backend": "codex",
+    "model": "gpt-6-luna",
+    "judge": "gpt-6-luna",
+    "effort": "low",
+    "conditioning": "blind"
+  },
+  "graphs": {
+    "baseline": [
+      "solve",
+      "check-solve",
+      "judge_solution"
+    ],
+    "finalist": [
+      "solve",
+      "rewrite-1",
+      "check-solve",
+      "judge_solution"
+    ]
+  },
+  "plan": {
+    "mode": "rsi",
+    "parent": "base",
+    "profile": "*",
+    "target": "solve",
+    "seed": 42,
+    "learn": 6,
+    "test": 3,
+    "max_calls": 66,
+    "full_search_max_calls": 66,
+    "audit_finalist": true,
+    "baseline_sha256": "6cb0690f9caa4dc81e5a379ee2ed6d552efa21e8b7141e1b71891e4303de5cb5",
+    "judge_sha256": "bbb784e1ad63ea24c1557050f0ccaafcd69219193709c665c0ecd2dc5915fccb",
+    "inputs": {
+      "dev": "299017d9de9e73590f4742a013a5f2166e3ec03dc3e6294200fe4441c6fccaeb",
+      "holdout": "79ea775677e5a0e149fa62700f6372319c01b45475d34a4de7804ec33e42acf1"
+    }
+  },
+  "calls": {
+    "used": 49,
+    "by_operation": {
+      "solve": 24,
+      "rsi_propose": 2,
+      "rewrite-1": 15,
+      "judge_solution": 7,
+      "rsi_reflect": 1
+    }
+  },
+  "proposals": [
+    {
+      "round": 1,
+      "parent": "baseline",
+      "proposal": {
+        "reason": "6건 모두 답 불일치로 종료되어 검사 전 수정이 실패를 바로잡고 통과 범위를 넓힐 가능성이 있습니다.",
+        "action": "before_check",
+        "instruction": ""
+      },
+      "calls_used": 7
+    },
+    {
+      "round": 2,
+      "parent": "probe-1",
+      "proposal": {
+        "reason": "before_check 구조 실험은 6건 중 3건을 해결했고 퇴행은 없었지만 3건은 남았습니다. 지침만 조정해 추가 개선을 기대합니다.",
+        "action": "guidance",
+        "instruction": "Describe the visible evidence clearly and use it to support a precise, complete answer."
+      },
+      "calls_used": 24
+    }
+  ],
+  "result": {
+    "experiment": "luna-rsi-6x3",
+    "parent": "base",
+    "target": "solve",
+    "profile": "*",
+    "baseline_dev": 0.0,
+    "candidate_dev": 0.5,
+    "candidate": "probe-1",
+    "version": "luna-rsi-6x3",
+    "outcome": "validated",
+    "trials": [
+      {
+        "name": "baseline",
+        "placement": "off",
+        "action": "baseline",
+        "reason": "기준 경로",
+        "score": 0.0,
+        "accepted": 0,
+        "total": 6,
+        "calls": 6,
+        "reached": 0,
+        "fixed": 0,
+        "regressed": 0,
+        "unresolved": 6,
+        "failures_reaching_rewrite": 0
+      },
+      {
+        "name": "probe-1",
+        "placement": "before_check",
+        "action": "before_check",
+        "reason": "6건 모두 답 불일치로 종료되어 검사 전 수정이 실패를 바로잡고 통과 범위를 넓힐 가능성이 있습니다.",
+        "score": 0.5,
+        "accepted": 3,
+        "total": 6,
+        "calls": 15,
+        "reached": 6,
+        "fixed": 3,
+        "regressed": 0,
+        "unresolved": 3,
+        "failures_reaching_rewrite": 6
+      },
+      {
+        "name": "probe-2",
+        "placement": "before_check",
+        "action": "guidance",
+        "reason": "before_check 구조 실험은 6건 중 3건을 해결했고 퇴행은 없었지만 3건은 남았습니다. 지침만 조정해 추가 개선을 기대합니다.",
+        "score": 0.3333333333333333,
+        "accepted": 2,
+        "total": 6,
+        "calls": 14,
+        "reached": 6,
+        "fixed": 2,
+        "regressed": 0,
+        "unresolved": 4,
+        "failures_reaching_rewrite": 6
+      }
+    ],
+    "rule": {
+      "when": "quality_gain",
+      "reason": "첫 구조 실험에서 before_check는 6건 중 3건을 해결했고 퇴행은 없었지만, 나머지 3건은 미해결이었습니다. 다음엔 지침만 바꿔 성능을 비교해 원인을 더 분리하겠습니다.",
+      "prefer": "guidance"
+    },
+    "baseline_holdout": 0.0,
+    "candidate_holdout": 0.3333333333333333,
+    "test": {
+      "name": "finalist",
+      "placement": "before_check",
+      "action": "before_check",
+      "reason": "6건 모두 답 불일치로 종료되어 검사 전 수정이 실패를 바로잡고 통과 범위를 넓힐 가능성이 있습니다.",
+      "score": 0.3333333333333333,
+      "accepted": 1,
+      "total": 3,
+      "calls": 8,
+      "reached": 3,
+      "fixed": 1,
+      "regressed": 0,
+      "unresolved": 2,
+      "failures_reaching_rewrite": 3
+    },
+    "audit_only": false,
+    "calls_used": 49
+  },
+  "rows": {
+    "x-seats": {
+      "split": "dev",
+      "gold": "5",
+      "baseline": {
+        "answers": [
+          "5, 9, 11, 15, 20\n5"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "5, 9, 11, 15, 20번 — 5",
+          "5, 9, 11, 15, 20번\n5"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "5개",
+          "5, 9, 11, 15, 20\n5"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "x-bakery": {
+      "split": "dev",
+      "gold": "21",
+      "baseline": {
+        "answers": [
+          "$21"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "$21",
+          "$21"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "$21",
+          "$21"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "d-routes": {
+      "split": "dev",
+      "gold": "9",
+      "baseline": {
+        "answers": [
+          "9분"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "9분",
+          "9"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      },
+      "probe-2": {
+        "answers": [
+          "9분",
+          "9"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "t-parking": {
+      "split": "dev",
+      "gold": "10",
+      "baseline": {
+        "answers": [
+          "$10"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "$10",
+          "10"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      },
+      "probe-2": {
+        "answers": [
+          "$10",
+          "$10\n10"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "t-chart": {
+      "split": "dev",
+      "gold": "64",
+      "baseline": {
+        "answers": [
+          "64건"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "64건",
+          "64"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      },
+      "probe-2": {
+        "answers": [
+          "64건",
+          "64"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    },
+    "d-stacks": {
+      "split": "dev",
+      "gold": "9",
+      "baseline": {
+        "answers": [
+          "7"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-1": {
+        "answers": [
+          "4",
+          "4"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "probe-2": {
+        "answers": [
+          "4",
+          "4"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "x-clocks": {
+      "split": "holdout",
+      "gold": "150",
+      "baseline": {
+        "answers": [
+          "210분"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "finalist": {
+        "answers": [
+          "150분",
+          "150"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "rejected",
+        "rejection": "judge_rejected",
+        "review": {
+          "visual": false,
+          "logic": true,
+          "coverage": true,
+          "reason": "이미지 1은 오전 8시 10분, 이미지 2는 오전 10시 40분을 나타내므로 관찰과 계산이 모두 맞다.",
+          "standalone": true,
+          "source_mention": "",
+          "rubric": {
+            "grounding": 4,
+            "reasoning": 4,
+            "fluency": 4,
+            "conciseness": 4,
+            "coverage": 4,
+            "spatial": 4,
+            "style": 4
+          }
+        }
+      }
+    },
+    "d-speed": {
+      "split": "holdout",
+      "gold": "33",
+      "baseline": {
+        "answers": [
+          "33 m"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "finalist": {
+        "answers": [
+          "33 m",
+          "33 m"
+        ],
+        "checks": [
+          "answer_mismatch",
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      }
+    },
+    "t-receipt": {
+      "split": "holdout",
+      "gold": "18",
+      "baseline": {
+        "answers": [
+          "18.00달러"
+        ],
+        "checks": [
+          "answer_mismatch"
+        ],
+        "status": "rejected",
+        "rejection": "answer_mismatch"
+      },
+      "finalist": {
+        "answers": [
+          "$18.00",
+          "18.00"
+        ],
+        "checks": [
+          "answer_mismatch",
+          null
+        ],
+        "status": "accepted"
+      }
+    }
+  }
+}

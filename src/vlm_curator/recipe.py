@@ -285,14 +285,10 @@ def matches_answer(predicted: str, sample: Sample, *, tolerance: float) -> bool:
     return any(_matches_answer(predicted, ref, tolerance) for ref in references)
 
 
-def check_solution(
-    candidate: Solution, sample: Sample, *, tolerance: float, check_answer: bool = True
-) -> str | None:
-    """Return the first deterministic rejection reason for the current candidate."""
+def solution_format(candidate: Solution, image_count: int, requires_both: bool) -> str | None:
+    """Check only properties observable without access to any labels."""
     if not candidate.answerable:
         return "unanswerable"
-    if not sample.gold_answer:
-        return "missing_gold_answer"
     if not candidate.answer or not candidate.explanation:
         return "empty_solution"
     if _HIDDEN.search(candidate.explanation) or _HIDDEN.search(candidate.answer):
@@ -300,16 +296,26 @@ def check_solution(
 
     seen = set()
     for item in candidate.evidence:
-        if not 1 <= item.image_index <= len(sample.images):
+        if not 1 <= item.image_index <= image_count:
             return "invalid_image_index"
         if not item.fact:
             return "missing_evidence"
         if _HIDDEN.search(item.fact):
             return "hidden_reasoning"
         seen.add(item.image_index)
-    if not seen or (sample.requires_both and seen != {1, 2}):
+    if not seen or (requires_both and seen != {1, 2}):
         return "missing_evidence"
+    return None
 
+
+def check_solution(
+    candidate: Solution, sample: Sample, *, tolerance: float, check_answer: bool = True
+) -> str | None:
+    """Return the first deterministic rejection reason for the current candidate."""
+    if candidate.answerable and not sample.gold_answer:
+        return "missing_gold_answer"
+    if reason := solution_format(candidate, len(sample.images), sample.requires_both):
+        return reason
     if check_answer and not matches_answer(candidate.answer, sample, tolerance=tolerance):
         return "answer_mismatch"
     return None
