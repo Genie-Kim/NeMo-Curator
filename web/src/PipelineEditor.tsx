@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { History, Save, FlaskConical, PencilLine } from 'lucide-react'
+import { Bug, History, Save, FlaskConical, PencilLine } from 'lucide-react'
 import { datasetUrl, type Detail, label, useData, type Workflow } from './api'
 import { draftOf, modelRoles, type Draft, type Recipe } from './editor-api'
 import { Dialog, Wait } from './ui'
@@ -9,6 +9,8 @@ import { workflowError } from './workflow'
 import { patchPipeline } from './node/fields'
 import { Versions, SaveVersion } from './Versions'
 import { TrialDialog, useTrial } from './Trial'
+import { DebugDialog } from './DebugDialog'
+import { useDebug } from './debug-api'
 
 type Props = {
   dataset: Detail
@@ -121,7 +123,7 @@ function Editing({
   const [node, select] = useState(() =>
     draft.settings.pipeline.workflow!.nodes.some((n) => n.id === initial) ? initial : '',
   )
-  const [panel, open] = useState<'save' | 'versions' | 'trial' | ''>('')
+  const [panel, open] = useState<'save' | 'versions' | 'trial' | 'debug' | ''>('')
   const [message, tell] = useState(
     initial && !node
       ? '활성 버전에 이 노드가 없습니다. 버전 관리에서 실행 당시 버전을 불러올 수 있습니다.'
@@ -129,6 +131,7 @@ function Editing({
   )
   const issue = workflowError(draft.settings.pipeline.workflow!)
   const trial = useTrial(url)
+  const debug = useDebug(url, draft, panel === 'debug')
   const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
   const active = dataset.active || base.active
   // Freeze the graph's task selection across monitor refreshes. Only use the
@@ -171,12 +174,25 @@ function Editing({
   const dismiss = () => open('')
   const test = (
     <button
-      disabled={!!issue && !trial.busy}
+      disabled={(!!issue || debug.busy) && !trial.busy}
       title={issue || undefined}
       onClick={() => open('trial')}
     >
       <FlaskConical size={16} />
       {trial.busy ? '테스트 진행 중' : '샘플 테스트'}
+    </button>
+  )
+  const debugButton = node !== 'loading' && node !== 'exporting' && (
+    <button
+      disabled={(!!issue || trial.busy) && !debug.busy}
+      title={issue || (trial.busy ? '샘플 테스트가 끝난 후 실행하세요.' : undefined)}
+      onClick={() => {
+        debug.open(node)
+        open('debug')
+      }}
+    >
+      <Bug size={16} />
+      {debug.busy ? '디버깅 중' : '노드 디버깅'}
     </button>
   )
   const save = (
@@ -217,6 +233,7 @@ function Editing({
               <History size={16} />
               버전 관리
             </button>
+            {debugButton}
             {test}
             {save}
           </div>
@@ -249,6 +266,7 @@ function Editing({
           footer={
             <>
               <button onClick={() => select('')}>편집 완료</button>
+              {debugButton}
               {test}
               {save}
             </>
@@ -261,6 +279,7 @@ function Editing({
             {changed.has(node) && <em>수정 중</em>}
           </div>
           <NodeEditor
+            key={node}
             stage={node}
             draft={draft}
             fields={base.fields}
@@ -270,6 +289,20 @@ function Editing({
             }}
           />
         </Dialog>
+      )}
+      {panel === 'debug' && (
+        <DebugDialog
+          session={debug}
+          url={url}
+          dataset={dataset}
+          draft={draft}
+          demo={demo}
+          close={dismiss}
+          edit={(id) => {
+            select(id)
+            dismiss()
+          }}
+        />
       )}
       {panel === 'save' && (
         <SaveVersion url={url} draft={draft} close={dismiss} saved={(v) => replace(v, 'save')} />

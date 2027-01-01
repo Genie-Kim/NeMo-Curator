@@ -22,6 +22,7 @@
 | 모니터링과 웹 실행 제어 | [단계 기록](../src/vlm_curator/pipeline/telemetry.py), [HTTP API](../src/vlm_curator/monitor/app.py), [실행 제어](../src/vlm_curator/monitor/controller.py), [프런트엔드](../web/src) |
 | 노드 편집과 버전 전환 | [편집기](../web/src/PipelineEditor.tsx), [입력 항목](../web/src/node), [초안 검증](../src/vlm_curator/monitor/recipes.py), [버전 테스트](../tests/test_recipe_versions.py) |
 | 단일 샘플 비교 | [테스트 제어](../src/vlm_curator/monitor/editor.py), [실행과 비교](../src/vlm_curator/monitor/trials.py), [HTTP 테스트](../tests/test_monitor_editor.py) |
+| 노드 디버깅 | [실행 범위와 기록](../src/vlm_curator/pipeline/debug.py), [입력 선택과 실행](../src/vlm_curator/monitor/debugger.py), [캐시](../src/vlm_curator/monitor/debug_cache.py), [API 테스트](../tests/test_monitor_debug.py), [웹 테스트](../web/tests/debug.spec.ts) |
 | 동시성, 재개와 체크포인트 | [runner.py](../src/vlm_curator/pipeline/runner.py), [store.py](../src/vlm_curator/pipeline/store.py) |
 | 학습 형식과 통계 | [export.py](../src/vlm_curator/pipeline/export.py), [compare.py](../src/vlm_curator/compare.py) |
 
@@ -35,6 +36,7 @@
 4. 검수 모델은 `visual`, `logic`, `coverage`를 모두 참으로 판정해야 한다. `reason`은 검수용이다. [조건부 생성](conditioned.md)에서는 `standalone`도 통과해야 한다. 조건부 캡션은 추가로 `judge_conditions`에서 사실, 위치, 캡션 인용을 대조한다.
 5. 전체 실행에서는 주 스레드만 SQLite에 결과를 쓴다. 처리 중에는 작업 목록을 일정 개수씩 읽고, 출력 시에도 한 행씩 순회한다. 학습 파일에는 채택된 풀이와 답 또는 캡션이 들어간다. 단답형은 답만 내보낸다. 검수 사유와 개별 후보의 내부 필드는 감사 파일에 남긴다.
 6. 웹 샘플 테스트도 같은 `Generator`로 생성·검수하고 `training_row`로 출력 문장을 만든다. 테스트에서는 체크포인트를 읽기 전용으로 열며, 반려된 후보도 비교할 수 있다. 테스트 결과는 서버 메모리에만 남는다.
+7. [노드 디버깅](editor.md#노드-디버깅)은 데이터셋의 `/debug/inspect`에서 서버가 샘플과 노드 입력을 확인한다. `/debug/pin`으로 고정하고 `/debug`에 실행을 요청한다. 세 요청 모두 POST다. 클라이언트는 샘플 식별자와 서버가 발급한 키를 보내며 중간 후보를 직접 보내지 않는다. 상태 조회는 `GET /debug/{id}`, 중지는 `POST /debug/{id}/stop`을 사용한다. 추가 모델 연동 시 공급자가 제공한 사용량만 `record_usage`에 전달한다.
 
 ## 새 모델 연결
 

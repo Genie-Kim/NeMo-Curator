@@ -9,10 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..backend import BackendError
 from ..datasets import Dataset
-from . import recipes, trials
+from . import debugger, recipes, trials
 from .controller import ConflictError, backend_issue
-
-MAX_PREVIEW_ID = 2**53 - 1  # The browser must represent the selected job ID exactly.
+from .debug_cache import RecipePath, TraceCache, job_key
 
 
 class Mutation(BaseModel):
@@ -30,12 +29,7 @@ class Activate(Mutation):
     expected_active: str = Field(min_length=1, max_length=80)
 
 
-class Preview(Mutation):
-    draft: recipes.Draft
-    job_id: int = Field(gt=0, le=MAX_PREVIEW_ID)
-    sample_id: str = Field(min_length=1)
-    profile: str | None = None
-    run: str | None = None
+class Preview(trials.SampleSelection):
     baseline: bool = False
     reuse: str | None = None
 
@@ -78,6 +72,8 @@ class Editor:
     def __init__(self):
         self._lock = Lock()
         self._jobs: dict[Path, _PreviewJob] = {}
+        self._debug_jobs: dict[Path, _PreviewJob] = {}
+        self._caches: dict[Path, TraceCache] = {}
         self._closed = False
 
     def mutate(self, ds: Dataset, action: str, body: bytearray):
@@ -89,7 +85,37 @@ class Editor:
             return recipes.activate(ds, activate.name, activate.expected_active)
         if action == "trials":
             return self._start(ds, Preview.model_validate_json(body))
+        if action in {"debug", "inspect", "pin"}:
+            model = debugger.Execute if action == "debug" else debugger.Selection
+            request = model.model_validate_json(body)
+            with self._lock:
+                if action == "pin":
+                    self._check_busy(ds)
+                cache = self._caches.setdefault(ds.root, TraceCache())
+            session = debugger.Session.prepare(ds, request, cache, action)
+            if isinstance(request, debugger.Execute):
+                return self._debug(ds, session, request, cache)
+            return session.response
         raise ValueError("Unknown editor action")
+
+    def _check_busy(self, ds):
+        if self._closed or any(
+            jobs[ds.root].running for jobs in (self._jobs, self._debug_jobs) if ds.root in jobs
+        ):
+            raise ConflictError("이 데이터셋에서 이미 테스트가 진행 중입니다.")
+
+    def _debug(self, ds, session, request, cache):
+        plan = session.plan(request.mode)
+        info = dict(id=uuid4().hex, state="running", stage="loading", attempt=0)
+        job = _PreviewJob(info, request.draft.revision)
+
+        def execute(report):
+            result, trace = session.run(plan, job.stop, report)
+            return result, trace, session.pin
+
+        with self._lock:
+            self._check_busy(ds)
+            return self._launch(self._debug_jobs, ds, job, execute, cache)
 
     def _start(self, ds: Dataset, preview: Preview) -> dict:
         config, prompts = recipes.validated(ds, preview.draft)
@@ -100,29 +126,47 @@ class Editor:
         info = dict(id=uuid4().hex, state="running", stage="loading", attempt=0, **args)
         job = _PreviewJob(info, preview.draft.revision)
         with self._lock:
+            self._check_busy(ds)
             previous = self._jobs.get(ds.root)
-            if self._closed or (previous and previous.running):
-                raise ConflictError("이 데이터셋에서 이미 테스트가 진행 중입니다.")
             baseline = job.reuse_baseline(previous, preview.reuse) if preview.reuse else None
-            job.thread = Thread(
-                target=self._compare,
-                args=(job, ds, config, prompts, args, baseline),
-                name="sample-preview",
-            )
-            job.thread.start()
-            self._jobs[ds.root] = job
-            return info.copy()
+            cache = self._caches.setdefault(ds.root, TraceCache())
 
-    def _compare(self, job, ds, config, prompts, options, baseline):
+            def execute(report):
+                trace = None
+
+                def capture(target, plan):
+                    nonlocal trace
+                    path = RecipePath.for_job(
+                        target, config.model_dump(mode="json"), prompts.templates
+                    )
+                    key = job_key(preview.run, preview.job_id, target)
+                    _, trace = path.collect(target, key, plan.events)
+
+                result = trials.compare(
+                    ds, config, prompts, **args, stop=job.stop, report=report, capture=capture
+                )
+                if baseline and not (result["before"] and result["before"]["text"]):
+                    result.update(before=baseline, source="generated")
+                return result, trace, None
+
+            return self._launch(self._jobs, ds, job, execute, cache)
+
+    def _launch(self, jobs, ds, job, execute, cache):
+        job.thread = Thread(target=self._perform, args=(job, execute, cache), name="sample-preview")
+        job.thread.start()
+        jobs[ds.root] = job
+        return job.info.copy()
+
+    def _perform(self, job, execute, cache):
         def report(stage, attempt):
             with self._lock:
                 job.info.update(stage=stage, attempt=attempt)
 
         try:
-            result = trials.compare(ds, config, prompts, **options, stop=job.stop, report=report)
-            if baseline and not (result["before"] and result["before"]["text"]):
-                result.update(before=baseline, source="generated")
+            result, trace, pin = execute(report)
             outcome = dict(state="completed", result=result)
+        except ConflictError as exc:
+            outcome = dict(state="error", error=str(exc))
         except (ValueError, FileNotFoundError):
             outcome = dict(state="error", error="입력 샘플, 이미지와 프로필을 다시 확인하세요.")
         except BackendError:
@@ -135,11 +179,18 @@ class Editor:
                 state="error", error="테스트에 실패했습니다. 데이터와 서버 구성을 확인하세요."
             )
         with self._lock:
-            job.info.update(dict(state="stopped") if job.info["state"] == "stopping" else outcome)
+            if job.info["state"] == "stopping":
+                job.info.update(state="stopped")
+            else:
+                if outcome["state"] == "completed":
+                    cache.save(trace, pin)
+                job.info.update(outcome)
 
-    def status(self, ds: Dataset, token: str | None = None, *, stop: bool = False):
+    def status(
+        self, ds: Dataset, token: str | None = None, *, stop: bool = False, debug: bool = False
+    ):
         with self._lock:
-            job = self._jobs.get(ds.root)
+            job = (self._debug_jobs if debug else self._jobs).get(ds.root)
             if token is None and not stop:
                 return job.info.copy() if job else None
             if not job or job.info["id"] != token:
@@ -151,7 +202,7 @@ class Editor:
     def shutdown(self):
         with self._lock:
             self._closed = True
-            jobs = list(self._jobs.values())
+            jobs = [*self._jobs.values(), *self._debug_jobs.values()]
             for job in jobs:
                 job.cancel()
         for job in jobs:

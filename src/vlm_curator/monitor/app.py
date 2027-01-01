@@ -20,7 +20,7 @@ from ..optimizer.registry import named_path
 from . import queries, recipes, trials
 from .catalog import Catalog
 from .controller import MAX_WORKERS, ConflictError, Controller
-from .editor import MAX_PREVIEW_ID, Editor
+from .editor import Editor
 
 STATIC = Path(__file__).with_name("static")
 DATASET = "/api/datasets/{dataset}"
@@ -175,7 +175,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
 
     def preview_image(request):
         params = request.path_params
-        if params["job"] > MAX_PREVIEW_ID:
+        if params["job"] > trials.MAX_PREVIEW_ID:
             raise FileNotFoundError
         ds = catalog.dataset(params["dataset"])
         data, mime = trials.test_image(
@@ -188,6 +188,13 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         ds = catalog.dataset(params["dataset"])
         return JSONResponse(editor.status(ds, params.get("token"), stop=request.method == "POST"))
 
+    def debug_status(request):
+        params = request.path_params
+        ds = catalog.dataset(params["dataset"])
+        return JSONResponse(
+            editor.status(ds, params["token"], stop=request.method == "POST", debug=True)
+        )
+
     async def edit(request):
         body = await bounded_body(request, MAX_EDITOR_BYTES)
         if body is None:
@@ -195,7 +202,7 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         action = request.url.path.rsplit("/", 1)[-1]
         ds = await run_in_threadpool(catalog.dataset, request.path_params["dataset"])
         result = await run_in_threadpool(editor.mutate, ds, action, body)
-        return JSONResponse(result, status_code=202 if action == "trials" else 200)
+        return JSONResponse(result, status_code=202 if action in {"trials", "debug"} else 200)
 
     async def control(request):
         start = request.url.path.endswith("/start")
@@ -226,9 +233,18 @@ def create_app(root: Path, *, token: str = "", read_only: bool = False):
         Route(DATASET + "/trials", trial_status),
         Route(DATASET + "/trials/{token}", trial_status),
         Route(DATASET + "/trials/{token}/stop", trial_status, methods=["POST"]),
+        Route(DATASET + "/debug/{token}", debug_status),
+        Route(DATASET + "/debug/{token}/stop", debug_status, methods=["POST"]),
         *(
             Route(DATASET + suffix, edit, methods=["POST"])
-            for suffix in ("/versions", "/activate", "/trials")
+            for suffix in (
+                "/versions",
+                "/activate",
+                "/trials",
+                "/debug",
+                "/debug/inspect",
+                "/debug/pin",
+            )
         ),
         *(
             Route(RUN + suffix, read_run)

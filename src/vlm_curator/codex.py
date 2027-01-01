@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .backend import BackendError, EndpointError, Request
+from .backend import BackendError, EndpointError, Request, record_usage
 from .config import CodexEndpoint
 
 _GUARD = (
@@ -109,6 +109,14 @@ class CodexBackend:
             selected = re.search(r"(?m)^model:\s*(\S+)", result.stderr)
             if selected and selected[1] != role.model:
                 raise EndpointError("Codex selected a different model.")
+            # Keep the CLI model banner check above. Only read its final counter,
+            # never a token-like line embedded in an echoed input or output.
+            count = re.search(
+                r"(?m)^tokens used\r?\n([0-9]{1,16}|[0-9]{1,3}(?:,[0-9]{3}){1,5})\s*\Z",
+                result.stderr,
+            )
+            if count:
+                record_usage({"total_tokens": int(count[1].replace(",", ""))})
             try:
                 parsed = request.schema.model_validate_json(output.read_bytes(), strict=True)
             except (ValueError, OSError):

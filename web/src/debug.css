@@ -1,0 +1,324 @@
+dialog.debug-dialog {
+  width: min(1020px, 95vw);
+}
+.debug-dialog .dialog-body {
+  gap: 14px;
+}
+.debug-dialog .dialog-footer {
+  justify-content: space-between;
+}
+.debug-dialog .dialog-footer > .actions {
+  margin-left: auto;
+}
+.debug-dialog .dialog-footer > small {
+  flex: 1 1 260px;
+}
+.debug-dialog .dialog-footer button:first-child {
+  margin-right: 0;
+}
+.debug-dialog .dialog-content > header small {
+  font-weight: 500;
+  font-size: 14px;
+}
+.debug-sample {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+.debug-sample h3 {
+  display: flex;
+  flex-wrap: wrap;
+  break-inside: avoid;
+  gap: 6px;
+}
+.debug-sample h3 small {
+  font-size: 13px;
+  font-weight: 470;
+}
+.debug-sample p {
+  margin-top: 4px;
+  font-size: 14px;
+  max-height: 6.4em;
+  overflow: auto;
+}
+.debug-sample .images img {
+  width: 88px;
+  height: 68px;
+  display: block;
+}
+.debug-settings {
+  padding: 14px 16px;
+  background: var(--soft);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.debug-controls,
+.debug-modes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.debug-controls label {
+  font-size: 13px;
+  font-weight: 570;
+}
+.debug-source {
+  display: inline-flex;
+  padding: 1px 7px;
+  margin-left: 4px;
+  background: var(--card);
+  color: var(--muted);
+  font-weight: 550;
+  font-size: 12px;
+  border-radius: 6px;
+}
+.debug-controls select {
+  max-width: none;
+}
+.debug-controls select:disabled {
+  background: var(--soft);
+  color: var(--muted);
+  opacity: 1;
+}
+.debug-controls .select {
+  margin-top: 4px;
+}
+.debug-pin[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--tint);
+  border-color: var(--primary);
+}
+.debug-modes {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.debug-modes button {
+  padding: 9px;
+  gap: 10px;
+  font-weight: 620;
+  line-height: 1.45;
+  text-align: left;
+}
+.debug-modes svg {
+  color: var(--muted);
+}
+.debug-modes small {
+  display: block;
+  font-weight: 470;
+  font-size: 12px;
+}
+.debug-modes button[aria-pressed='true'] {
+  color: var(--primary);
+  border-color: var(--primary);
+  background: var(--tint);
+}
+.debug-modes button[aria-pressed='true'] :is(svg, small) {
+  color: inherit;
+}
+.debug-route,
+.debug-summary {
+  font-size: 14px;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.debug-route span {
+  color: var(--primary);
+  font-weight: 580;
+}
+.debug-settings > small {
+  margin-top: -5px;
+}
+.debug-fixed {
+  color: var(--primary);
+}
+.debug-fixed svg {
+  margin-right: 5px;
+}
+.debug-summary .actions {
+  flex-wrap: wrap;
+}
+.debug-tabs {
+  align-self: flex-start;
+}
+.debug-tabs button {
+  min-width: 130px;
+  font-size: 13px;
+}
+.debug-dialog .comparison {
+  gap: 12px;
+}
+.debug-dialog .candidate {
+  padding: 14px 16px;
+  gap: 9px;
+  min-width: 0;
+}
+.debug-dialog .candidate > .between {
+  min-height: 32px;
+}
+.debug-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.debug-text {
+  font-size: 15px;
+  line-height: 1.75;
+}
+.debug-dialog details {
+  font-size: 14px;
+}
+.debug-dialog summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 550;
+}
+.debug-dialog summary:hover {
+  color: var(--primary);
+}
+.debug-prompt {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.debug-prompt summary {
+  font-size: 13px;
+}
+.debug-prompt pre {
+  padding: 14px;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  max-height: 330px;
+  overflow: auto;
+}
+.debug-inputs,
+.debug-step section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+}
+.debug-inputs,
+.debug-step {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.debug-inputs details {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.debug-inputs details[open] summary {
+  margin-bottom: 10px;
+}
+.debug-trace {
+  display: grid;
+  gap: 7px;
+}
+.debug-step {
+  padding: 0;
+}
+.debug-step > summary {
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+}
+.debug-step > summary span {
+  margin-left: auto;
+  font-size: 13px;
+}
+.debug-step[open] > summary svg {
+  transform: rotate(90deg);
+}
+.debug-step section {
+  padding: 0 16px 16px;
+}
+.debug-step section > b {
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+@media (max-width: 750px) {
+  .debug-dialog .dialog-body {
+    padding: 14px;
+    gap: 10px;
+  }
+  .debug-dialog .dialog-footer {
+    gap: 7px;
+  }
+  .debug-dialog .dialog-footer > .actions,
+  .debug-tabs {
+    width: 100%;
+  }
+  .debug-tabs button {
+    min-width: 0;
+    padding: 0 4px;
+  }
+  .debug-sample {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .debug-sample .images {
+    justify-content: flex-start;
+  }
+  .debug-sample .images img {
+    max-width: 100%;
+    height: 52px;
+    width: 70px;
+  }
+  .debug-sample > div:nth-child(2) {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .debug-sample p {
+    max-height: 4.8em;
+    margin-top: 0;
+  }
+  .debug-settings {
+    padding: 11px;
+  }
+  .debug-controls,
+  .debug-modes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .debug-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .debug-controls select {
+    font-size: 13px;
+  }
+  .debug-modes button {
+    padding: 6px;
+    font-size: 13px;
+    gap: 6px;
+  }
+  .debug-route {
+    font-size: 13px;
+    gap: 3px;
+  }
+  .debug-dialog .candidate {
+    padding: 10px 12px;
+  }
+}
+@media (max-width: 510px) {
+  .debug-tabs svg {
+    display: none;
+  }
+  .editor-shell .edit-bar > .actions:last-child,
+  .edit-node .dialog-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .edit-node .dialog-footer button {
+    margin: 0;
+  }
+}

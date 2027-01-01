@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import re
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -38,6 +42,38 @@ class EndpointError(BackendError):
 
 class Backend(Protocol):
     def generate(self, request: Request) -> dict: ...
+
+
+_USAGE: ContextVar[dict[str, int | float] | None] = ContextVar("node_usage", default=None)
+
+
+@contextmanager
+def capture_usage() -> Iterator[dict[str, int | float]]:
+    """Collect reported usage for one debug call, independent of the model's output."""
+    usage: dict[str, int | float] = {}
+    token = _USAGE.set(usage)
+    try:
+        yield usage
+    finally:
+        _USAGE.reset(token)
+
+
+def record_usage(data: object) -> None:
+    """Only add numeric provider counters, including any reported on retried responses."""
+    usage = _USAGE.get()
+    if usage is None or not isinstance(data, dict):
+        return
+    for name, alias in (
+        ("input_tokens", "prompt_tokens"),
+        ("output_tokens", "completion_tokens"),
+        ("total_tokens", "total_tokens"),
+    ):
+        count = data.get(name, data.get(alias))
+        if type(count) is int and 0 <= count <= 2**53 - 1:
+            usage[name] = usage.get(name, 0) + count
+    cost = data.get("cost_usd")
+    if type(cost) in (int, float) and 0 <= cost <= 2**53 - 1 and math.isfinite(cost):
+        usage["cost_usd"] = usage.get("cost_usd", 0) + cost
 
 
 def _headers(endpoint: Endpoint) -> dict[str, str]:
@@ -80,7 +116,9 @@ def _payload(request: Request, endpoint: Endpoint) -> dict:
 
 
 def _parse(response: httpx.Response, request: Request) -> dict:
-    choice = response.json()["choices"][0]
+    data = response.json()
+    record_usage(data.get("usage"))
+    choice = data["choices"][0]
     message = choice["message"]
     if message.get("refusal") or choice.get("finish_reason") == "content_filter":
         raise BackendError(f"{request.operation}: model refused the request.")

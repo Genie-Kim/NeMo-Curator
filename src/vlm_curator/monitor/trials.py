@@ -1,12 +1,14 @@
 """Read one existing job or train example and preview a draft without creating a run."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from hashlib import blake2b
 from itertools import islice
 from pathlib import Path
 from secrets import token_bytes
 from threading import Event
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..backend import EndpointError
 from ..config import Config
@@ -14,17 +16,29 @@ from ..datasets import Dataset
 from ..models import Job, Sample
 from ..optimizer.registry import Registry, named_path
 from ..pipeline import runner
+from ..pipeline.debug import DebugPlan
 from ..pipeline.export import training_row
 from ..pipeline.inference import Generator, Reporter
 from ..pipeline.manifest import jobs_for_sample
 from ..pipeline.media import identify
 from ..recipe import Prompts
-from . import queries
+from . import queries, recipes
 
 # Train selections live for the monitor process, just like the in-memory trial.
 # A keyed hash avoids publishing a predictable digest of low-entropy answers.
 _KEY = token_bytes(32)
 _STRIDE = 4096
+MAX_PREVIEW_ID = 2**53 - 1  # The browser must represent the selected job ID exactly.
+
+
+class SampleSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+
+    draft: recipes.Draft
+    run: str | None = None
+    job_id: int = Field(gt=0, le=MAX_PREVIEW_ID)
+    sample_id: str = Field(min_length=1)
+    profile: str | None = None
 
 
 def _path(ds: Dataset, run: str) -> Path:
@@ -149,21 +163,39 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
     }
 
 
-def _checkpoint(path: Path, job_id: int) -> tuple[Job, dict | None]:
+def selection(
+    ds: Dataset, run: str | None, job_id: int, sample_id: str
+) -> tuple[Job, dict | None, dict | None]:
+    """Resolve a server-owned sample. Never accept candidate or image data in a request."""
+    if run is None:
+        return _select_train(ds, job_id, sample_id), None, None
+    path = _path(ds, run)
     with queries.snapshot(path) as db:
         row = db.execute("SELECT payload,result FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not row:
             raise FileNotFoundError
         job = Job.model_validate_json(row["payload"])
         if not row["result"]:
-            return job, None
+            return job, None, None
         meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
-    version = queries.run_metadata(path).get("prompt_version") or "base"
-    result = _result(job, json.loads(row["result"]), version, meta["config"])
-    return job, result
+    return job, json.loads(row["result"]), meta
 
 
-def _variant(job: Job, config: Config, name: str | None) -> Job:
+def verified_images(ds: Dataset, config: Config, job: Job, sample_id: str) -> list[bool]:
+    if job.sample.sample_id != sample_id:
+        raise ValueError("Sample selection changed")
+    local = []
+    for ref, expected in zip(job.sample.images, job.image_ids, strict=True):
+        actual, mime = identify(ds.data, ref)
+        if actual != expected:
+            raise ValueError("Selected image changed")
+        if mime is None and config.pipeline.backend == "codex":
+            raise ValueError("The Codex CLI requires local images")
+        local.append(mime is not None)
+    return local
+
+
+def variant(job: Job, config: Config, name: str | None) -> Job:
     """Keep the selected image subset and task while applying the draft's profile."""
     settings = config.pipeline
     if not (settings.sft if job.kind == "sft" else job.kind in settings.captions):
@@ -201,23 +233,16 @@ def compare(
     version: str = "base",
     stop: Event | None = None,
     report: Reporter | None = None,
+    capture: Callable[[Job, DebugPlan], None] | None = None,
 ) -> dict:
     """Run a single production Generator job; an optional missing baseline costs one more."""
-    if run is None:
-        job, before = _select_train(ds, job_id, sample_id), None
-    else:
-        job, before = _checkpoint(_path(ds, run), job_id)
-    if job.sample.sample_id != sample_id:
-        raise ValueError("Sample selection changed")
-    local = []
-    for ref, expected in zip(job.sample.images, job.image_ids, strict=True):
-        actual, mime = identify(ds.data, ref)
-        if actual != expected:
-            raise ValueError("Selected image changed")
-        if mime is None and config.pipeline.backend == "codex":
-            raise ValueError("The Codex CLI requires local images")
-        local.append(mime is not None)
-    draft = _variant(job, config, profile)
+    job, previous, meta = selection(ds, run, job_id, sample_id)
+    before = None
+    if previous and meta and run:
+        saved = queries.run_metadata(_path(ds, run)).get("prompt_version") or "base"
+        before = _result(job, previous, saved, meta["config"])
+    local = verified_images(ds, config, job, sample_id)
+    draft = variant(job, config, profile)
     stop = stop or Event()
 
     def generate(target: Job, cfg: Config, templates: Prompts, label: str, prefix: str = ""):
@@ -229,15 +254,18 @@ def compare(
         if not stop.is_set():
             with runner.open_backend(cfg) as backend:
                 generator = Generator(backend, templates, cfg.pipeline, ds.data, stop)
-                result = generator.run(target, progress)
+                trace = DebugPlan() if capture and not prefix else None
+                result = generator.run(target, progress, debug=trace)
                 if result.get("fatal"):
                     raise EndpointError("Preview model unavailable")
+                if trace and not stop.is_set() and result["status"] in {"accepted", "rejected"}:
+                    capture(target, trace)
         return _result(target, result, label, cfg.model_dump(mode="json"))
 
     source = "checkpoint" if before is not None else None
     if baseline and not (before and before["text"]):
         cfg, templates = Registry(ds).load(version)
-        before = generate(_variant(job, cfg, None), cfg, templates, version, "baseline:")
+        before = generate(variant(job, cfg, None), cfg, templates, version, "baseline:")
         source = "generated"
     after = generate(draft, config, prompts, "draft")
     return {

@@ -2,7 +2,7 @@
 
 이미지 1~2장에서 멀티모달 LLM 학습용 텍스트를 생성한다. 이미지와 질문에서 근거를 찾은 풀이와 최종 답은 **SFT**로, 개별 이미지 설명과 두 이미지 비교 캡션은 **사전학습용 JSONL**로 내보낸다. 데이터셋마다 생성·다듬기·검수 노드를 연결하고 파이프라인 전체를 버전별로 관리할 수 있다.
 
-[프로젝트 위키](docs/README.md) · [데이터셋 준비](docs/datasets.md) · [대시보드 배포](docs/monitor.md) · [노드 편집과 롤백](docs/editor.md) · [개발 가이드](docs/development.md)
+[프로젝트 위키](docs/README.md) · [데이터셋 준비](docs/datasets.md) · [대시보드 배포](docs/monitor.md) · [노드 편집과 롤백](docs/editor.md) · [노드 디버깅](docs/editor.md#노드-디버깅) · [개발 가이드](docs/development.md)
 
 ## 대시보드 둘러보기
 
@@ -13,6 +13,8 @@ docker compose --profile demo up --build -d demo
 ```
 
 [데모 열기](http://127.0.0.1:8788) → **멀티모달-QA → 파이프라인 편집 → 노드 추가**에서 풀이 생성 다음에 **다듬기**를 넣는다. **샘플 테스트**에서 `x-clocks`를 고르면 새 경로와 기존 결과를 비교할 수 있다. 데모는 저장된 응답을 재생한다. 프롬프트에 따른 실제 출력 변화는 [Luna 비교 화면](docs/monitor/luna-comparison.png)에서 확인할 수 있다.
+
+프롬프트 하나만 비교하려면 **노드 디버깅 → 샘플 선택 → 입력 고정 → 프롬프트 편집 → 이 노드만**을 사용한다. 데이터셋마다 최근 테스트 샘플 한 건의 노드별 입출력을 메모리에 보관한다. [실제 Luna 비교 화면](docs/monitor/debug-luna.png)
 
 [![생성 및 검수 노드가 표시된 파이프라인 편집기](docs/monitor/editor.png)](docs/editor.md)
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Play } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, Play } from 'lucide-react'
 import { enc, kindName, type Detail, useData, type Workflow } from './api'
 import { has, path } from './workflow'
 import type { Choice, Draft, TrialInput } from './editor-api'
@@ -55,13 +55,15 @@ export function TrialSample({
   pending,
   demo,
   error,
+  pickOnly = false,
 }: {
   dataset: Detail
   url: string
   node: string
   draft: Draft
   original: Workflow
-  submit: (v: TrialInput) => void
+  submit: (v: TrialInput, choice: Choice) => void
+  pickOnly?: boolean
   pending: boolean
   demo: boolean
   error: string
@@ -213,7 +215,11 @@ export function TrialSample({
                   </Select>
                 </label>
               )}
-              {existing ? (
+              {pickOnly ? (
+                <p className="muted">
+                  선택한 샘플에서 노드별 입력과 기존 결과를 확인할 수 있습니다.
+                </p>
+              ) : existing ? (
                 <p className="muted">이 실행의 마지막 후보를 비교에 재사용합니다.</p>
               ) : !comparable ? (
                 <p className="muted">기준 버전에 이 생성 경로가 없어 초안만 실행합니다.</p>
@@ -238,31 +244,38 @@ export function TrialSample({
       {error && <Notice error>{error}</Notice>}
       <div className="between trial-start">
         <small>
-          {demo
-            ? '데모는 저장된 응답을 재생하므로 문장이 같을 수 있습니다.'
-            : model.model +
-              ' · 최대 ' +
-              draft.settings.pipeline.candidates +
-              '회 시도 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
+          {pickOnly
+            ? '샘플을 선택하는 동안에는 모델을 호출하지 않습니다.'
+            : demo
+              ? '데모는 저장된 응답을 재생하므로 문장이 같을 수 있습니다.'
+              : model.model +
+                ' · 최대 ' +
+                draft.settings.pipeline.candidates +
+                '회 시도 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
           <br />
           테스트는 실행 기록과 학습 파일에 저장되지 않습니다.
         </small>
         <button
           className="primary"
-          disabled={!job || !!readError || !!dataset.backend_issue || pending || query !== q}
+          disabled={
+            !job || !!readError || (!pickOnly && !!dataset.backend_issue) || pending || query !== q
+          }
           onClick={() =>
             job &&
-            submit({
-              run: run || null,
-              job_id: job.id,
-              sample_id: job.sample_id,
-              profile: selected,
-              baseline: comparable && !existing && baseline,
-            })
+            submit(
+              {
+                run: run || null,
+                job_id: job.id,
+                sample_id: job.sample_id,
+                profile: selected,
+                baseline: comparable && !existing && baseline,
+              },
+              job,
+            )
           }
         >
-          <Play size={15} />
-          {pending ? '요청 중…' : '1건 테스트 실행'}
+          {pickOnly ? <ArrowRight size={15} /> : <Play size={15} />}
+          {pending ? '요청 중…' : pickOnly ? '이 샘플 선택' : '1건 테스트 실행'}
         </button>
       </div>
     </>

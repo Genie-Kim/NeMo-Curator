@@ -1,6 +1,7 @@
 """Run a single job's ordered workflow with bounded retries and local export checks."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -24,6 +25,7 @@ from ..recipe import (
     check_solution,
 )
 from ..workflow import WorkflowNode, resolve_workflow
+from .debug import DebugPlan
 from .media import load_images
 from .node_requests import NodeInputs
 
@@ -53,13 +55,20 @@ class Generator:
     def _paths(self) -> dict[str, list[WorkflowNode]]:
         return resolve_workflow(self.settings).paths()
 
-    def run(self, job: Job, report: Reporter = lambda *_: None) -> dict:
+    def run(
+        self, job: Job, report: Reporter = lambda *_: None, *, debug: DebugPlan | None = None
+    ) -> dict:
         attempts = []
+        if debug:
+            debug.events.clear()
         if self.stop.is_set():
             return {"status": "pending", "attempts": attempts}
         path = self._paths.get("solve" if job.kind == "sft" else "caption")
         if not path:
             raise ValueError("The selected task is disabled in this workflow")
+        candidate = None
+        if debug:
+            path, candidate = debug.select(path, job)
         report("loading", 0)
         try:
             images = load_images(self.root, job)
@@ -72,14 +81,16 @@ class Generator:
             or job.profile is not None
         )
         count = self.settings.candidates if retry else 1
-        for attempt in range(1, count + 1):
+        # A slice never falls back to regenerating its upstream inputs on rejection.
+        numbers = (debug.attempt,) if debug and debug.mode != "all" else range(1, count + 1)
+        feedback = debug.feedback if debug and not self.settings.blind_retry else ""
+        for attempt in numbers:
             if self.stop.is_set():
                 return {"status": "pending", "attempts": attempts}
-            feedback = attempts[-1].get("feedback", "") if attempts else ""
             record = {"attempt": attempt}
             attempts.append(record)
             try:
-                reason = self._execute(path, inputs, record, feedback, report)
+                reason = self._execute(path, inputs, record, feedback, report, candidate, debug)
             except EndpointError as exc:
                 self.stop.set()
                 return {"status": "failed", "attempts": attempts, "error": str(exc), "fatal": True}
@@ -87,11 +98,13 @@ class Generator:
                 return {"status": "failed", "attempts": attempts, "error": str(exc)}
             except ValidationError:
                 return {"status": "failed", "attempts": attempts, "error": "Invalid model response"}
-            if reason == "interrupted":
+            if reason == "interrupted" or (debug and self.stop.is_set()):
                 return {"status": "pending", "attempts": attempts}
             if reason is None:
-                return {"status": "accepted", "attempts": attempts}
+                status = "completed" if debug and debug.partial else "accepted"
+                return {"status": status, "attempts": attempts}
             record["rejection"] = reason
+            feedback = record.get("feedback", "")
         return {"status": "rejected", "attempts": attempts}
 
     def _execute(
@@ -101,27 +114,33 @@ class Generator:
         record: dict,
         feedback: str,
         report: Reporter,
+        candidate: Solution | Caption | None,
+        debug: DebugPlan | None,
     ) -> str | None:
         attempt = record["attempt"]
         retry = self.settings.blind_retry and attempt > 1
         if self.settings.blind_retry:
             record["generation_mode"] = "blind" if retry else "reference"
-        # Explicit graphs retain each intermediate result for audit. Legacy checkpoints
-        # continue to use the original flat record, with no duplicate candidate payload.
-        if self.settings.workflow:
+        # Debug runs always retain intermediate results. Preserve the flat record
+        # for ordinary runs of legacy recipes.
+        if self.settings.workflow or debug:
             record["nodes"] = []
-        candidate = None
+        if candidate is not None:
+            record["candidate"] = candidate.model_dump()
         checked = False
         for node in path:
             local = node.op in {"check-solve", "check-caption"}
-            if not local and self.stop.is_set():
+            if (not local or debug) and self.stop.is_set():
                 return "interrupted"
             step = {"id": node.id}
-            if self.settings.workflow:
+            if "nodes" in record:
                 record["nodes"].append(step)
             if local:
                 report("check", attempt)
-                reason = self._check(candidate, inputs.job, record)
+                with debug.trace(node, record, feedback) if debug else nullcontext() as trace:
+                    reason = self._check(candidate, inputs.job, record)
+                    if trace:
+                        trace.output = {"passed": reason is None}
                 checked = True
             else:
                 stage = node.id
@@ -137,30 +156,42 @@ class Generator:
                 else:
                     request = inputs.downstream(node, candidate)
                 report(stage, attempt)
-                result = request.schema.model_validate(self.backend.generate(request))
+                with (
+                    debug.trace(node, record, feedback, request.prompt)
+                    if debug
+                    else nullcontext() as trace
+                ):
+                    result = request.schema.model_validate(self.backend.generate(request))
+                    output = result.model_dump()
+                    if trace:
+                        trace.output = output
                 if isinstance(result, Solution | Caption):
                     candidate = result
                     checked = False
                     # A review of an earlier draft cannot certify the rewritten text.
                     for key in ("review", "condition_review", "chars"):
                         record.pop(key, None)
-                    step["candidate"] = record["candidate"] = candidate.model_dump()
+                    step["candidate"] = record["candidate"] = output
                     continue
                 if isinstance(result, ConditionReview):
-                    step["condition_review"] = record["condition_review"] = result.model_dump()
+                    step["condition_review"] = record["condition_review"] = output
                     reason = check_conditions(
                         result, candidate.text, len(inputs.job.sample.caption_conditions)
                     )
                 else:
-                    step["review"] = result.model_dump()
+                    step["review"] = output
                     if node.op != "review":
                         record["review"] = step["review"]
                     reason = _review_failure(result)
             if reason:
-                if self.settings.workflow:
+                if "nodes" in record:
                     record["rejected_by"] = node.id
+                if trace:
+                    trace.rejection = reason
                 return reason
 
+        if debug and debug.partial:
+            return None
         # A graph can remove the early local gate or rewrite after it. Only a
         # candidate that itself passed the deterministic checks may be exported.
         if not checked and (reason := self._check(candidate, inputs.job, record)):
