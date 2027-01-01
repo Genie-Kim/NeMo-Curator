@@ -17,6 +17,7 @@
 | 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py) |
 | 출력 언어·분량·기술 용어와 재시도 안내 | [profiles.py](../src/vlm_curator/profiles.py), [공통 프롬프트](../src/vlm_curator/prompts/profile.txt), [통합 테스트](../tests/test_profile_pipeline.py) |
 | 모델 전송 방식 | [backend.py](../src/vlm_curator/backend.py), [nvidia.py](../src/vlm_curator/nvidia.py) |
+| 모니터링과 웹 실행 제어 | [모니터링 위키](monitor.md), [단계 기록](../src/vlm_curator/pipeline/telemetry.py), [API](../src/vlm_curator/monitor), [프런트엔드](../web/src) |
 | 동시성, 재개와 체크포인트 | [runner.py](../src/vlm_curator/pipeline/runner.py), [store.py](../src/vlm_curator/pipeline/store.py) |
 | 학습 형식과 통계 | [export.py](../src/vlm_curator/pipeline/export.py), [compare.py](../src/vlm_curator/compare.py) |
 

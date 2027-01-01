@@ -1,5 +1,6 @@
 """One job owns at most one in-flight generation, including its judge calls."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Event
@@ -22,6 +23,8 @@ from ..recipe import (
 )
 from .media import load_images
 
+Reporter = Callable[[str, int], None]
+
 
 @dataclass(frozen=True)
 class Generator:
@@ -31,8 +34,11 @@ class Generator:
     root: Path
     stop: Event = field(default_factory=Event)
 
-    def run(self, job: Job) -> dict:
+    def run(self, job: Job, report: Reporter = lambda *_: None) -> dict:
         attempts = []
+        if self.stop.is_set():
+            return {"status": "pending", "attempts": attempts}
+        report("loading", 0)
         try:
             images = load_images(self.root, job)
         except (ValueError, OSError):
@@ -50,7 +56,7 @@ class Generator:
             record = {"attempt": attempt}
             attempts.append(record)
             try:
-                reason = self._generate_and_review(job, images, attempt, record, feedback)
+                reason = self._generate_and_review(job, images, attempt, record, feedback, report)
             except EndpointError as exc:
                 self.stop.set()
                 return {"status": "failed", "attempts": attempts, "error": str(exc), "fatal": True}
@@ -66,7 +72,13 @@ class Generator:
         return {"status": "rejected", "attempts": attempts}
 
     def _generate_and_review(
-        self, job: Job, images: tuple[str, ...], attempt: int, record: dict, feedback: str
+        self,
+        job: Job,
+        images: tuple[str, ...],
+        attempt: int,
+        record: dict,
+        feedback: str,
+        report: Reporter,
     ) -> str | None:
         sample = job.sample
         profile = job.profile
@@ -84,38 +96,32 @@ class Generator:
                 image_count=len(images),
             )
             private = {"reference": solution_reference(sample)} if conditioned and not retry else {}
-            prompt = self.prompts.render(
-                "retry_solve" if retry else "solve",
-                profile=profile,
-                feedback=feedback,
-                attempt=attempt,
-                **context,
-                **private,
-            )
-            request = Request("teacher", "solve", prompt, images, Solution, reasoning_effort=effort)
-            candidate = Solution.model_validate(self.backend.generate(request))
-            reason = check_solution(candidate, sample, tolerance=self.settings.tolerance)
-            judge_op = "judge_solution"
+            teacher_op, teacher_schema, judge_op = "solve", Solution, "judge_solution"
         else:
             context = dict(kind=job.kind, image_count=len(images))
             private = (
                 {"conditions": caption_conditions(sample)} if conditioned and not retry else {}
             )
-            prompt = self.prompts.render(
-                "retry_caption" if retry else "caption",
-                profile=profile,
-                feedback=feedback,
-                attempt=attempt,
-                **context,
-                **private,
-            )
-            request = Request(
-                "teacher", "caption", prompt, images, Caption, reasoning_effort=effort
-            )
-            candidate = Caption.model_validate(self.backend.generate(request))
-            reason = check_caption(candidate)
-            judge_op = "judge_caption"
+            teacher_op, teacher_schema, judge_op = "caption", Caption, "judge_caption"
 
+        operation = f"retry_{teacher_op}" if retry else teacher_op
+        prompt = self.prompts.render(
+            operation, profile=profile, feedback=feedback, attempt=attempt, **context, **private
+        )
+        request = Request(
+            "teacher", teacher_op, prompt, images, teacher_schema, reasoning_effort=effort
+        )
+        if self.stop.is_set():
+            return "interrupted"
+        report(operation, attempt)
+        response = self.backend.generate(request)
+        report("check", attempt)
+        candidate = teacher_schema.model_validate(response)
+        reason = (
+            check_solution(candidate, sample, tolerance=self.settings.tolerance)
+            if isinstance(candidate, Solution)
+            else check_caption(candidate)
+        )
         record["candidate"] = candidate.model_dump()
         if reason:
             return reason
@@ -134,13 +140,14 @@ class Generator:
                 if not self.settings.blind_retry and attempt < self.settings.candidates:
                     record["feedback"] = profile.retry_note(body, job.kind)
                 return reason
-        if self.stop.is_set():
-            return "interrupted"
         prompt = self.prompts.render(
             judge_op, profile=profile, candidate=candidate.model_dump_json(), **context
         )
         schema = self.prompts.review_schema
         request = Request("judge", judge_op, prompt, images, schema)
+        if self.stop.is_set():
+            return "interrupted"
+        report(judge_op, attempt)
         review = schema.model_validate(self.backend.generate(request))
         record["review"] = review.model_dump()
         if isinstance(review, StandaloneReview):
@@ -151,8 +158,6 @@ class Generator:
         if not (review.visual and review.logic and review.coverage):
             return "judge_rejected"
         if conditioned and isinstance(candidate, Caption):
-            if self.stop.is_set():
-                return "interrupted"
             prompt = self.prompts.render(
                 "judge_conditions",
                 candidate=candidate.model_dump_json(),
@@ -160,6 +165,9 @@ class Generator:
                 conditions=caption_conditions(sample),
             )
             request = Request("judge", "judge_conditions", prompt, images, ConditionReview)
+            if self.stop.is_set():
+                return "interrupted"
+            report("judge_conditions", attempt)
             coverage = ConditionReview.model_validate(self.backend.generate(request))
             record["condition_review"] = coverage.model_dump()
             return check_conditions(coverage, candidate.text, len(sample.caption_conditions))

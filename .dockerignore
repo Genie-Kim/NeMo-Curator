@@ -1,0 +1,16 @@
+# Only package sources and inputs for the browser build belong in the build context.
+**
+!pyproject.toml
+!src/vlm_curator/**/*.py
+!src/vlm_curator/prompts/**/*.txt
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.js
+!web/src/**/*.ts
+!web/src/**/*.tsx
+!web/src/**/*.css
+!web/src/**/*.svg
+!web/public/**/*.svg
+!web/public/pretendard-license.txt

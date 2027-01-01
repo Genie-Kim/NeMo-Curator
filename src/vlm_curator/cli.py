@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
+from . import monitor
 from .backend import BackendError
 from .compare import compare
 from .config import Config
@@ -59,6 +60,7 @@ def parser() -> argparse.ArgumentParser:
     diff.add_argument(
         "--changes", type=Path, help="write changed attempts side by side to a new JSONL file"
     )
+    monitor.register(commands, positive)
     dataset_cli.register(commands, positive)
     return cli
 
@@ -66,6 +68,9 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
+        if args.command == "monitor":
+            monitor.serve(args)
+            return 0
         if args.command == "prompts":
             prompts = Prompts(
                 conditioning=args.conditioning, blind_retry=args.blind_retry, profiled=args.profiles

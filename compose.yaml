@@ -1,0 +1,52 @@
+x-monitor: &monitor
+  build:
+    context: .
+    args:
+      VLM_EXTRA: "${VLM_EXTRA:-}"
+  user: "${VLM_UID:-1000}:${VLM_GID:-1000}"
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777,nosuid,nodev
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  stop_grace_period: 5m
+
+services:
+  monitor:
+    <<: *monitor
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${VLM_MONITOR_PORT:-8787}:8787"
+    env_file:
+      - path: ./.env.monitor
+        required: false
+    volumes:
+      - type: bind
+        source: "${VLM_DATASETS_DIR:-./datasets}"
+        target: /datasets
+        bind:
+          create_host_path: false
+
+  # Standalone demo. Mount only public examples and keep checkpoints in tmpfs.
+  demo:
+    <<: *monitor
+    profiles: [demo]
+    ports:
+      - "127.0.0.1:8788:8787"
+    volumes:
+      - ./examples/monitor/demo.py:/examples/monitor/demo.py:ro
+      - ./examples/natural/samples.jsonl:/examples/natural/samples.jsonl:ro
+      - ./examples/natural/results/audit.jsonl:/examples/natural/results/audit.jsonl:ro
+      - ./examples/natural/images:/examples/natural/images:ro
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python /examples/monitor/demo.py --root /tmp/demo --seed &
+        while [ ! -s /tmp/demo/.demo-port ]; do
+          kill -0 $$!
+          sleep 1
+        done
+        exec vlm-curator monitor --root /tmp/demo --host 0.0.0.0 --port 8787

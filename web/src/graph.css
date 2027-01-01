@@ -1,0 +1,274 @@
+.flow {
+  display: flex;
+  flex-direction: column;
+}
+.canvas {
+  height: clamp(365px, 49vh, 720px);
+  background: color-mix(in srgb, var(--soft), var(--card) 28%);
+  border-top: 1px solid var(--line);
+}
+.flow-title {
+  padding: 14px 20px;
+  gap: 6px;
+}
+.flow-title .actions {
+  font-size: 14px;
+  gap: 10px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.flow-title .actions b {
+  color: var(--ink);
+  font-weight: 650;
+}
+.flow-title .actions > svg {
+  color: var(--primary);
+}
+.flow.fullscreen {
+  position: fixed;
+  inset: 0;
+  border-radius: 0;
+  z-index: 20;
+}
+.fullscreen .canvas {
+  flex: 1;
+  height: 0;
+  min-height: 0;
+}
+.flow .node {
+  width: 174px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  box-shadow:
+    0 3px 8px #2025450d,
+    0 1px 2px #1116270e;
+  position: relative;
+  --accent: var(--primary);
+  --tone: var(--tint);
+}
+.node.input {
+  --accent: var(--sky);
+  --tone: var(--sky-bg);
+}
+.node.local {
+  --accent: var(--muted);
+  --tone: var(--soft);
+}
+.node.judge {
+  --accent: var(--amber);
+  --tone: var(--amber-bg);
+}
+.node.output {
+  --accent: var(--ok);
+  --tone: var(--ok-bg);
+}
+.node-top {
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+.node-top span {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--tone);
+  color: var(--accent);
+}
+.node-top b {
+  font-size: 16px;
+}
+.node-body {
+  padding: 11px 13px;
+  color: var(--muted);
+}
+.node-body p {
+  font-size: 14px;
+  font-weight: 490;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  margin-bottom: 12px;
+  color: var(--ink);
+}
+.node-body small {
+  font-size: 13px;
+}
+.flow .react-flow__handle {
+  height: 10px;
+  width: 10px;
+  background: var(--accent);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.node.chosen,
+.node:hover,
+.node.active-node {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--tone);
+}
+.node.active-node {
+  border-color: var(--primary);
+}
+.node-count {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  border-radius: 20px;
+  background: #5849eb;
+  color: white;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.flow .react-flow__controls {
+  flex-direction: row;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: var(--shade);
+}
+.flow .react-flow__controls button {
+  background: var(--card);
+  color: var(--muted);
+  border: none;
+  border-right: 1px solid var(--line);
+  height: 32px;
+  width: 32px;
+}
+.flow .react-flow__controls button:hover {
+  background: var(--tint);
+}
+.flow .react-flow__controls svg {
+  fill: currentColor;
+}
+.flow .react-flow__attribution {
+  background: transparent;
+  color: var(--dim);
+  padding: 4px 9px;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 10px 15px;
+  padding: 15px;
+  font-size: 14px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.facts span {
+  color: var(--muted);
+}
+pre.prompt {
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.8;
+  letter-spacing: 0;
+}
+mark {
+  color: var(--primary);
+  background: var(--tint);
+  font-weight: 600;
+}
+@media (max-width: 750px) {
+  .flow-title {
+    padding: 9px 12px;
+  }
+  .flow-title .actions {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .flow-title .actions > i {
+    margin: 0 2px;
+  }
+  .flow-title .bare {
+    width: 25px;
+  }
+  .flow .canvas {
+    height: 440px;
+  }
+  .flow.fullscreen .canvas {
+    height: 100%;
+  }
+  .flow .panel-foot span {
+    font-size: 12px;
+  }
+}
+.compact-steps {
+  display: none;
+}
+@media (max-width: 820px) {
+  .flow:not(.fullscreen) .canvas {
+    display: none;
+  }
+  .flow:not(.fullscreen) .compact-steps {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background-color: var(--soft);
+    background-image: radial-gradient(var(--dots) 0.85px, transparent 1px);
+    background-size: 16px 16px;
+    border-top: 1px solid var(--line);
+    padding: 17px 14px;
+  }
+  .compact-steps .switch {
+    border: 1px solid var(--line);
+    margin-bottom: 17px;
+    background: var(--card);
+    width: 100%;
+    max-width: 420px;
+  }
+  .compact-steps .switch button.selected {
+    background: var(--tint);
+  }
+  .compact-steps .compact-step.node {
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    justify-content: start;
+    border-radius: 10px;
+    padding: 10px 13px;
+    gap: 12px;
+  }
+  .compact-step span {
+    background: var(--tone);
+    color: var(--accent);
+    border-radius: 9px;
+    padding: 8px;
+    display: grid;
+  }
+  .compact-step .node-top {
+    border: 0;
+    padding: 0;
+    display: block;
+    text-align: left;
+    flex: 1;
+    min-width: 0;
+  }
+  .compact-step .node-top b {
+    font-size: 15px;
+  }
+  .compact-step small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .compact-step em {
+    font-size: 12px;
+    color: var(--primary);
+  }
+  .compact-steps > svg {
+    color: var(--edge);
+  }
+  .flow.fullscreen .canvas {
+    height: 0;
+  }
+}

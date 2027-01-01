@@ -97,8 +97,8 @@ def _insert(db: sqlite3.Connection, job: Job) -> None:
         ]
     )
     cursor = db.execute(
-        "INSERT OR IGNORE INTO jobs (key, kind, label, payload) VALUES (?,?,?,?)",
-        (key, job.kind, label, job.model_dump_json()),
+        "INSERT OR IGNORE INTO jobs (key, kind, label, payload, sample_id) VALUES (?,?,?,?,?)",
+        (key, job.kind, label, job.model_dump_json(), sample.sample_id),
     )
     if is_qa and not cursor.rowcount:
         first = db.execute("SELECT label FROM jobs WHERE key=?", (key,)).fetchone()[0]

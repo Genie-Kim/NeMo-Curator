@@ -3,21 +3,23 @@
 import json
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 
 from ..config import Config
 from ..models import Job
 from ..profiles import BANDS
 from ..recipe import Prompts
+from .lease import exclusive
 from .manifest import digest, prepare
 
 SCHEMA = """
 CREATE TABLE samples (id TEXT PRIMARY KEY);
 CREATE TABLE sources (key TEXT PRIMARY KEY, split TEXT);
 CREATE TABLE jobs (
-    id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT, label TEXT, payload TEXT,
-    status TEXT DEFAULT 'pending', result TEXT
+    id INTEGER PRIMARY KEY, key TEXT UNIQUE, kind TEXT, label TEXT, payload TEXT, sample_id TEXT,
+    status TEXT DEFAULT 'pending', result TEXT,
+    stage TEXT DEFAULT 'pending', attempt INTEGER DEFAULT 0, updated_at REAL
 );
 CREATE TABLE run (meta TEXT);
 """
@@ -27,14 +29,45 @@ def encode(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def _prepare_history(db: sqlite3.Connection) -> None:
+    """Upgrade compatible checkpoints only after validating the input and recipe."""
+    with db:
+        db.execute("BEGIN")
+        columns = {column[1] for column in db.execute("PRAGMA table_info(jobs)")}
+        if "stage" not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN stage TEXT DEFAULT 'pending'")
+            db.execute("ALTER TABLE jobs ADD COLUMN attempt INTEGER DEFAULT 0")
+            db.execute("ALTER TABLE jobs ADD COLUMN updated_at REAL")
+            db.execute(
+                "UPDATE jobs SET stage=status, attempt=json_array_length(result, '$.attempts') "
+                "WHERE result IS NOT NULL"
+            )
+        if "sample_id" not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN sample_id TEXT")
+            db.execute("UPDATE jobs SET sample_id=json_extract(payload, '$.sample.sample_id')")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, ts REAL NOT NULL, "
+            "job_id INTEGER, stage TEXT NOT NULL, attempt INTEGER NOT NULL)"
+        )
+        db.execute("CREATE INDEX IF NOT EXISTS events_job ON events(job_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS events_stage_time ON events(stage, ts)")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, stage)")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_stage ON jobs(stage)")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_kind ON jobs(kind, status, stage)")
+        db.execute("CREATE INDEX IF NOT EXISTS jobs_sample ON jobs(sample_id)")
+        # An unclean shutdown may have left a pending job with an in-flight stage.
+        db.execute(
+            "UPDATE jobs SET stage='pending', attempt=0, updated_at=NULL "
+            "WHERE status='pending' AND stage<>'pending'"
+        )
+
+
 @contextmanager
 def locked_output(directory: Path):
-    import fcntl
-
     directory.mkdir(exist_ok=True, parents=True)
-    with (directory / ".lock").open("a") as handle:
+    with ExitStack() as stack:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(exclusive(directory / ".lock"))
         except BlockingIOError as exc:
             raise ValueError(f"Another run is using {directory}") from exc
         yield
@@ -120,28 +153,26 @@ def checkpoint(
             try:
                 with closing(sqlite3.connect(staging)) as db:
                     meta = initialize(db, source, root, config, prompts, limit, False)
+                    _prepare_history(db)
                 staging.replace(target)
             finally:
                 staging.unlink(missing_ok=True)
-        with closing(sqlite3.connect(target)) as db:
+        # Accommodate a monitor scanning a large checkpoint in a read transaction.
+        with closing(sqlite3.connect(target, timeout=60)) as db:
             if resume:
                 meta = initialize(db, source, root, config, prompts, limit, True)
+                _prepare_history(db)
             yield db, meta
 
 
 def pending(db: sqlite3.Connection) -> Iterator[tuple[int, Job]]:
+    # Seek from the previous rowid. A status index would re-sort the entire remaining
+    # queue for each batch, making long runs quadratic in the number of jobs.
     last = 0
     while rows := db.execute(
-        "SELECT id, payload FROM jobs WHERE id>? AND status IN ('pending','failed') ORDER BY id LIMIT 256",
+        "SELECT id, payload FROM jobs NOT INDEXED WHERE id>? AND status IN ('pending','failed') "
+        "ORDER BY id LIMIT 256",
         (last,),
     ).fetchall():
         for last, payload in rows:
             yield last, Job.model_validate_json(payload)
-
-
-def save(db: sqlite3.Connection, row_id: int, result: dict) -> None:
-    with db:
-        db.execute(
-            "UPDATE jobs SET status=?, result=? WHERE id=?",
-            (result["status"], encode(result), row_id),
-        )

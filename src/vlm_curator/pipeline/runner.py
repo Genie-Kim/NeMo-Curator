@@ -4,15 +4,18 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
+from threading import Event
 
 from ..backend import Backend, BackendError, OpenAIBackend
 from ..config import Config
 from ..recipe import Prompts
 from .export import export, write_json
 from .inference import Generator
-from .store import checkpoint, initialize, pending, save
+from .store import checkpoint, initialize, pending
+from .telemetry import Stages, lifecycle
 
 
 @contextmanager
@@ -42,6 +45,7 @@ def _schedule(
     done = failures = 0
     active = {}
     halt = None
+    stages = Stages()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         try:
             while True:
@@ -50,13 +54,17 @@ def _schedule(
                     if item is None:
                         break
                     row_id, job = item
-                    active[pool.submit(generator.run, job)] = row_id
+                    report = partial(stages.report, row_id)
+                    active[pool.submit(generator.run, job, report)] = row_id
                 if not active:
                     break
-                finished, _ = wait(active, return_when=FIRST_COMPLETED)
+                # Publish stage changes even while all model calls are in flight.
+                finished, _ = wait(active, timeout=0.15, return_when=FIRST_COMPLETED)
+                results = {active[future]: future.result() for future in finished}
+                stages.flush(db, results)
                 for future in finished:
-                    result = future.result()
-                    save(db, active.pop(future), result)
+                    del active[future]
+                for result in results.values():
                     if result["status"] == "pending":
                         continue
                     failures = failures + 1 if result["status"] == "failed" else 0
@@ -68,12 +76,17 @@ def _schedule(
                     done += 1
                     if progress:
                         progress(done, total)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, Exception):
             # Finish only requests already in progress. Leave partial jobs for --resume.
             generator.stop.set()
+            pool.shutdown(wait=True, cancel_futures=True)
+            remaining = {}
             for future, row_id in active.items():
-                if not future.cancel():
-                    save(db, row_id, future.result())
+                if future.cancelled() or future.exception() is not None:
+                    remaining[row_id] = {"status": "pending", "attempts": []}
+                else:
+                    remaining[row_id] = future.result()
+            stages.flush(db, remaining)
             raise
     if halt:
         raise BackendError(f"{halt} Check failed.jsonl before resuming.")
@@ -102,8 +115,10 @@ def run(
     prompts: Prompts | None = None,
     expected_input: str | None = None,
     prompt_version: str | None = None,
+    stop: Event | None = None,
 ) -> dict:
-    """Execute a manifest. Caller owns a supplied backend; otherwise connections are managed here."""
+    """Execute a manifest. Setting stop drains in-flight calls and exports resumable work."""
+    stop = stop if stop is not None else Event()
     prompts = prompts or Prompts.from_settings(config.pipeline)
     root = config.pipeline.image_root or source.resolve().parent
     with checkpoint(output, source, root, config, prompts, limit, resume) as (db, meta):
@@ -119,21 +134,31 @@ def run(
                 **meta,
                 **({"prompt_version": prompt_version} if prompt_version else {}),
                 "workers": config.pipeline.workers,
+                "limit": limit,
                 "failure_limit": config.pipeline.failure_limit,
                 "transport": runtime,
             },
         )
+        lifecycle(db, "resumed" if resume else "started")
         try:
-            if backend is not None:
-                _schedule(db, Generator(backend, prompts, config.pipeline, root), progress)
-            else:
-                with open_backend(config) as client:
-                    _schedule(db, Generator(client, prompts, config.pipeline, root), progress)
-        except (KeyboardInterrupt, Exception):
-            # Already committed jobs remain valid. Make pending items visible to operators.
-            export(db, output, meta)
+            try:
+                if not stop.is_set():
+                    provider = nullcontext(backend) if backend is not None else open_backend(config)
+                    with provider as client:
+                        generator = Generator(client, prompts, config.pipeline, root, stop)
+                        _schedule(db, generator, progress)
+            finally:
+                # Include committed results and pending items even after a backend error.
+                lifecycle(db, "exporting")
+                summary = export(db, output, meta)
+        except KeyboardInterrupt:
+            lifecycle(db, "stopped")
             raise
-        return export(db, output, meta)
+        except Exception:
+            lifecycle(db, "error")
+            raise
+        lifecycle(db, "stopped" if stop.is_set() else "completed")
+        return summary
 
 
 def show_progress(done: int, total: int) -> None:

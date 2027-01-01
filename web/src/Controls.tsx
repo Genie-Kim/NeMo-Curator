@@ -1,0 +1,191 @@
+import { useState, type FormEvent } from 'react'
+import { Play, Square, RotateCw } from 'lucide-react'
+import { type Dataset, type Run, api, datasetUrl, pageUrl, framework, busy } from './api'
+import { Dialog, Notice, Select } from './ui'
+
+export type Action = { type: 'start' | 'stop' | 'resume'; dataset?: string; run?: Run }
+function defaultName() {
+  const d = new Date()
+  return (
+    'run-' +
+    new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 19)
+      .replaceAll(/[-:T]/g, '')
+  )
+}
+export function Controls({
+  action,
+  datasets,
+  close,
+  refresh,
+  demo,
+}: {
+  action: Action
+  datasets: Dataset[]
+  close: () => void
+  refresh: () => void
+  demo: boolean
+}) {
+  const available = datasets.filter((ds) => ds.config && !ds.runs.some(busy))
+  const [id, setId] = useState(action.dataset || available[0]?.name)
+  const ds = datasets.find((d) => d.name === id)
+  const { type, run } = action,
+    stopping = type === 'stop',
+    resume = type === 'resume'
+  const [name, setName] = useState(run?.name || defaultName)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const title = stopping ? '생성 중지' : resume ? '생성 재개' : '생성 시작'
+  const Icon = stopping ? Square : resume ? RotateCw : Play
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (pending || (!stopping && ds?.backend_issue)) return
+    const data = new FormData(e.currentTarget)
+    const options = stopping
+      ? { name }
+      : {
+          name,
+          resume,
+          workers: Number(data.get('workers')),
+          ...(!resume && {
+            version: data.get('version'),
+            profile: data.get('profile') || null,
+            limit: Number(data.get('limit')) || null,
+          }),
+        }
+    try {
+      setPending(true)
+      await api(datasetUrl(id) + (stopping ? '/stop' : '/start'), options)
+      refresh()
+      if (!stopping) location.hash = pageUrl(id, name)
+      close()
+    } catch (e) {
+      setError((e as Error).message)
+      setPending(false)
+    }
+  }
+  return (
+    <Dialog
+      title={title}
+      close={() => {
+        if (!pending) close()
+      }}
+    >
+      <form onSubmit={submit}>
+        {type === 'start' ? (
+          <label>
+            데이터셋
+            <Select value={id} onChange={(e) => setId(e.target.value)} required>
+              {datasets
+                .filter((d) => d.name === id || available.includes(d))
+                .map((d) => (
+                  <option key={d.name}>{d.name}</option>
+                ))}
+            </Select>
+          </label>
+        ) : (
+          <p>
+            <b>{id}</b> · {name}
+          </p>
+        )}
+        {stopping ? (
+          <Notice>
+            새 작업 배정을 멈추고 요청 중인 응답을 기다립니다. 저장한 체크포인트에서 나중에 재개할
+            수 있습니다.
+          </Notice>
+        ) : (
+          ds?.config && (
+            <div key={id} className="fields">
+              <p className="muted">
+                {framework(ds.config.pipeline.backend)} · {ds.config.teacher.model}
+              </p>
+              {ds.backend_issue && <Notice error>{ds.backend_issue}</Notice>}
+              {resume ? (
+                <Notice>
+                  대기 및 실패 작업만 다시 실행합니다. 원래 실행의 입력과 프롬프트 설정이 일치해야
+                  합니다.
+                </Notice>
+              ) : (
+                <label>
+                  실행 이름
+                  <input
+                    value={name}
+                    maxLength={80}
+                    pattern="[\p{L}\p{N}_\-][\p{L}\p{N}_.\-]*"
+                    title="공백 없이 한글, 영문, 숫자, 하이픈, 밑줄을 사용하세요."
+                    required
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+              )}
+              <div className="pair">
+                <label>
+                  동시 작업 수
+                  <input
+                    type="number"
+                    name="workers"
+                    defaultValue={run?.workers || ds.config.pipeline.workers}
+                    min={1}
+                    max={128}
+                    required
+                  />
+                </label>
+                {!resume && (
+                  <label>
+                    입력 샘플 수<input type="number" name="limit" min={1} placeholder="전체" />
+                  </label>
+                )}
+              </div>
+              {!resume && (
+                <div className="pair">
+                  <label>
+                    프롬프트 버전
+                    <Select name="version" defaultValue={ds.active}>
+                      {ds.versions.map((v) => (
+                        <option value={v} key={v}>
+                          {v}
+                          {v === ds.active ? ' (활성)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  <label>
+                    출력 프로필
+                    <Select name="profile">
+                      <option value="">설정 기본값</option>
+                      {ds.config.pipeline.profiles?.map((p) => (
+                        <option key={p.name}>{p.name}</option>
+                      ))}
+                    </Select>
+                  </label>
+                </div>
+              )}
+              {!resume && (
+                <Notice>
+                  {demo
+                    ? '데모 모드에서 저장된 Luna 응답을 재생합니다.'
+                    : 'train.jsonl을 처리합니다. 연결한 모델에 따라 API 비용이 발생할 수 있습니다.'}
+                </Notice>
+              )}
+            </div>
+          )
+        )}
+        {error && <Notice error>{error}</Notice>}
+        <footer>
+          <button type="button" disabled={pending} onClick={close}>
+            취소
+          </button>
+          <button
+            className={stopping ? 'danger' : 'primary'}
+            type="submit"
+            disabled={pending || (!stopping && (!ds?.config || !!ds?.backend_issue))}
+          >
+            <Icon size={15} />
+            {pending ? '요청 중…' : title}
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  )
+}

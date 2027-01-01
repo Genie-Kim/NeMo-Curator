@@ -17,6 +17,20 @@
 
 **[프로젝트 위키](docs/README.md)** · [입력 예시](examples/samples.jsonl) · [설정](configs/local.toml) · [프롬프트 실험](docs/prompts.md) · [NVIDIA 연동](docs/nvidia.md)
 
+## 생성 대시보드
+
+[모니터링 위키](docs/monitor.md)에서 데이터셋별 생성 제어, 단계별 프롬프트, 이미지와 학습 결과 비교, 검수 타임라인을 볼 수 있다. 데모와 운영용 서버는 서로 다른 폴더를 사용한다.
+
+```sh
+# 공개 Luna 응답을 재생하는 데모
+docker compose --profile demo up --build -d demo
+
+# 실제 datasets/를 연결하는 운영 화면
+VLM_UID="$(id -u)" VLM_GID="$(id -g)" docker compose up --build -d monitor
+```
+
+[데모 열기](http://127.0.0.1:8788) · [운영 화면 열기](http://127.0.0.1:8787) · [Codex CLI로 호스트에서 실행하기](docs/monitor.md#3-기존-codex-로그인-또는-로컬-python-사용)
+
 ## 모델 없이 확인하기
 
 macOS 또는 Linux에서 Python 3.11~3.13과 uv를 사용한다. 프로젝트 기본 버전은 3.12다. 모든 명령은 프로젝트 루트에서 실행한다.

@@ -1,0 +1,313 @@
+"""Read checkpoint snapshots without touching the writer or copying whole audit logs."""
+
+import json
+import sqlite3
+from contextlib import closing, contextmanager
+from functools import lru_cache
+from hashlib import sha256
+from pathlib import Path
+
+from ..models import Job
+from ..optimizer.registry import named_path
+from ..pipeline.export import training_row
+from ..pipeline.lease import file_busy
+from ..pipeline.media import identify
+
+TERMINAL = ("accepted", "rejected", "failed")
+BUSY = ("starting", "running", "stopping")
+
+
+@contextmanager
+def snapshot(path: Path):
+    db_path = named_path(path, "state.sqlite3")
+    if not db_path.is_file():
+        raise FileNotFoundError
+    with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        yield db
+
+
+def has_events(db):
+    return bool(
+        db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone()
+    )
+
+
+def public_config(config):
+    """Allowlist display fields. Omit endpoint addresses, credentials and local paths."""
+    return {
+        "pipeline": {
+            k: v for k, v in config["pipeline"].items() if k not in {"image_root", "prompt_dir"}
+        },
+        **{
+            role: {
+                k: v
+                for k, v in config[role].items()
+                if k in {"model", "effort", "temperature", "max_tokens"}
+            }
+            for role in ("teacher", "judge")
+        },
+    }
+
+
+@lru_cache(maxsize=256)
+def _stats(path: Path, generation: tuple):
+    # Completed runs stay cacheable across polls. An atomic replacement changes the inode.
+    with snapshot(path) as db:
+        history = has_events(db)
+        stages = dict(
+            db.execute(
+                "SELECT stage, count(*) FROM jobs GROUP BY stage"
+                if history
+                else "SELECT status, count(*) FROM jobs GROUP BY status"
+            )
+        )
+        checks = {}
+        if stages.get("check"):
+            checks = dict(
+                db.execute(
+                    "SELECT CASE WHEN kind='sft' THEN 'check-solve' ELSE 'check-caption' END, "
+                    "count(*) FROM jobs WHERE stage='check' GROUP BY 1"
+                )
+            )
+        first = last = None
+        if history:
+            first = db.execute("SELECT ts FROM events ORDER BY id LIMIT 1").fetchone()
+            last = db.execute("SELECT ts,stage FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        meta = json.loads(db.execute("SELECT meta FROM run").fetchone()[0])
+    return {
+        "stages": stages,
+        "checks": checks,
+        "rows": meta["rows"],
+        "jobs": meta["jobs"],
+        "total": sum(stages.values()),
+        "history": history,
+        "start": first[0] if first else None,
+        "update": last[0] if last else generation[1] / 1e9,
+        "last": last[1] if last else None,
+        "config": public_config(meta["config"]),
+        "templates": meta["templates"],
+        "hash": meta["prompt_sha256"],
+    }
+
+
+def run_info(path: Path, marker: dict | None, owned: bool, *, detail=False):
+    info = {}
+    run_json = named_path(path, "run.json")
+    db = named_path(path, "state.sqlite3")
+    if run_json.is_file():
+        info = json.loads(run_json.read_text(encoding="utf-8"))
+    stats = {}
+    live = file_busy(path / ".lock")
+    if db.is_file():
+        stat = db.stat()
+        # Bind mounts may not change mtime until the writer closes its handle.
+        # An indexed event ID invalidates the cache even on those filesystems.
+        change = None
+        if live:
+            with snapshot(path) as conn:
+                if has_events(conn):
+                    change = conn.execute("SELECT max(id) FROM events").fetchone()[0]
+                else:
+                    change = conn.execute(
+                        "SELECT count(*) FROM jobs WHERE status='pending'"
+                    ).fetchone()[0]
+        stats = _stats(path, (stat.st_ino, stat.st_mtime_ns, stat.st_size, live, change))
+    stages = stats.get("stages", {})
+    counts = {key: stages.get(key, 0) for key in (*TERMINAL, "pending")}
+    counts["active"] = sum(stages.values()) - sum(counts.values())
+    status = "stopped"
+    if live:
+        status = "running"
+    elif stats.get("last") == "error":
+        status = "error"
+    elif stats.get("last") == "completed" or (
+        not stats.get("history") and stats and not counts["pending"]
+    ):
+        status = "completed"
+    marker = marker or {}
+    # CLI may have resumed a run since it was last managed by the service.
+    if marker.get("ended_at") and stats.get("update", 0) > marker["ended_at"]:
+        marker = {}
+    status = marker.get("state", status)
+    if status not in BUSY and counts["active"]:
+        counts["pending"] += counts["active"]
+        counts["active"] = 0
+        stages = {k: v for k, v in counts.items() if k != "active"}
+    result = {
+        "name": path.name,
+        "state": status,
+        "owned": owned,
+        "error": marker.get("error"),
+        "version": info.get("prompt_version") or marker.get("version") or "base",
+        "workers": info.get("workers", marker.get("workers")),
+        "profile": marker.get("profile"),
+        "limit": info.get("limit", marker.get("limit")),
+        "started_at": stats.get("start") or marker.get("started_at"),
+        "updated_at": max(
+            filter(None, (stats.get("update"), marker.get("ended_at"), marker.get("started_at"))),
+            default=None,
+        ),
+        "stages": stages,
+        "checks": stats.get("checks", {}) if counts["active"] else {},
+        "counts": counts,
+        "total": stats.get("total", 0),
+        "rows": stats.get("rows", 0),
+        "jobs": stats.get("jobs", {}),
+        "history": stats.get("history", False),
+        "phase": stats.get("last"),
+        "backend": stats.get("config", {}).get("pipeline", {}).get("backend"),
+        "teacher": stats.get("config", {}).get("teacher", {}).get("model"),
+        "exports": [
+            key
+            for key in ("sft", "pretrain")
+            if status not in BUSY
+            and (file := named_path(path, key + ".jsonl")).is_file()
+            and file.stat().st_size
+        ],
+    }
+    if detail and stats:
+        result.update({k: stats[k] for k in ("config", "templates", "hash")})
+    return result
+
+
+def _columns(db, live):
+    if has_events(db):
+        # After an unclean exit, in-flight work goes back to the queue on resume.
+        stage = "stage" if live else "status AS stage"
+        return stage + ",attempt,updated_at"
+    return "status AS stage,coalesce(json_array_length(result,'$.attempts'),0) AS attempt,NULL AS updated_at"
+
+
+def jobs(path, status, kind, term, offset, limit):
+    live = file_busy(path / ".lock")
+    with snapshot(path) as db:
+        tracking = live and has_events(db)
+        clauses, args = [], []
+        if status == "active":
+            clauses.append("status='pending' AND stage<>'pending'" if tracking else "0")
+        elif status:
+            clauses.append("stage=?" if tracking else "status=?")
+            args.append(status)
+        if kind:
+            clauses.append("kind=?")
+            args.append(kind)
+        if term:
+            column = "sample_id" if has_events(db) else "json_extract(payload,'$.sample.sample_id')"
+            clauses.append(f"instr(lower({column}),lower(?))>0")
+            args.append(term)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        count = db.execute("SELECT count(*) FROM jobs" + where, args).fetchone()[0]
+        select = f"""SELECT id,kind,{_columns(db, live)},
+            json_extract(payload,'$.sample.sample_id') AS sample_id,
+            json_extract(payload,'$.profile.name') AS profile,
+            json_extract(payload,'$.sample.question') AS question,
+            json_extract(result,'$.attempts[#-1].rejection') AS rejection,
+            substr(coalesce(json_extract(result,'$.attempts[#-1].candidate.text'),
+                     json_extract(result,'$.attempts[#-1].candidate.explanation'),json_extract(result,'$.error')),1,240) AS preview
+            FROM jobs"""
+        rows = db.execute(select + where + " ORDER BY id LIMIT ? OFFSET ?", (*args, limit, offset))
+        return {"total": count, "items": [dict(row) for row in rows]}
+
+
+def events(path, before, limit, job_id=None, stage=""):
+    with snapshot(path) as db:
+        if not has_events(db):
+            return {"items": [], "next": None}
+        clauses, args = [], []
+        for sql, value in (("e.id<?", before), ("e.job_id=?", job_id), ("e.stage=?", stage)):
+            if value:
+                clauses.append(sql)
+                args.append(value)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        rows = db.execute(
+            """SELECT e.*,j.kind,j.sample_id
+                          FROM events e LEFT JOIN jobs j ON e.job_id=j.id"""
+            + where
+            + " ORDER BY e.id DESC LIMIT ?",
+            (*args, limit + 1),
+        ).fetchall()
+        return {
+            "items": [dict(row) for row in rows[:limit]],
+            "next": rows[limit - 1]["id"] if len(rows) > limit else None,
+        }
+
+
+def job_detail(path, job_id):
+    live = file_busy(path / ".lock")
+    with snapshot(path) as db:
+        row = db.execute(
+            f"SELECT key,payload,result,status,{_columns(db, live)} FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not row:
+            raise FileNotFoundError
+        job = Job.model_validate_json(row["payload"])
+        result = json.loads(row["result"]) if row["result"] else {}
+        training = (
+            training_row(job, result["attempts"][-1]["candidate"])
+            if row["status"] == "accepted"
+            else None
+        )
+        # Never forward signed image URLs, even in an accepted training row.
+        if training:
+            training.pop("images")
+            for part in training.get("messages", [{}])[0].get("content", []):
+                part.pop("image", None)
+        return {
+            "id": job_id,
+            "kind": job.kind,
+            "sample_id": job.sample.sample_id,
+            "question": job.sample.question,
+            "profile": job.profile.name if job.profile else None,
+            "stage": row["stage"],
+            "attempt": row["attempt"],
+            "updated_at": row["updated_at"],
+            "images": ["://" not in ref for ref in job.sample.images],
+            "training": training,
+            "attempts": result.get("attempts", []),
+            "error": result.get("error"),
+        }
+
+
+def image_data(path, data, job_id, index):
+    with snapshot(path) as db:
+        row = db.execute("SELECT payload FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            raise FileNotFoundError
+        job = Job.model_validate_json(row[0])
+    if not 0 <= index < len(job.sample.images):
+        raise FileNotFoundError
+    ref = job.sample.images[index]
+    expected, mime = identify(data, ref)
+    if not mime or expected != job.image_ids[index]:
+        raise FileNotFoundError
+    content = (data / ref).read_bytes()
+    if sha256(content).hexdigest() != expected:
+        raise FileNotFoundError
+    return content, mime
+
+
+def throughput(path, window):
+    """Bucket terminal events over the last active interval, including retried failures."""
+    with snapshot(path) as db:
+        if not has_events(db):
+            return {"buckets": []}
+        start = db.execute("SELECT ts FROM events ORDER BY id LIMIT 1").fetchone()
+        end = db.execute("SELECT ts FROM events ORDER BY id DESC LIMIT 1").fetchone()
+        if not start or not end or end[0] <= start[0]:
+            return {"buckets": []}
+        left = max(start[0], end[0] - window) if window else start[0]
+        # Use the covering index on (stage, ts). Bound the number of rows returned
+        # independently of the number of samples or time elapsed.
+        rows = db.execute(
+            """SELECT stage, min(31, cast(32.0*(ts-?)/? AS INTEGER)), count(*)
+               FROM events WHERE stage IN ('accepted','rejected','failed') AND ts >= ?
+               GROUP BY 1, 2""",
+            (left, end[0] - left, left),
+        )
+        buckets = [dict.fromkeys(TERMINAL, 0) for _ in range(32)]
+        for stage, index, count in rows:
+            buckets[index][stage] = count
+        return {"start": left, "end": end[0], "buckets": buckets}

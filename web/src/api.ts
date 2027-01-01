@@ -1,0 +1,231 @@
+import { useEffect, useState } from 'react'
+
+export type Config = {
+  pipeline: {
+    backend: string
+    conditioning?: string
+    blind_retry?: boolean
+    workers: number
+    sft: boolean
+    profiles?: { name: string; language: string }[]
+    captions: string[]
+    candidates: number
+    tolerance: number
+  }
+  teacher: Model
+  judge: Model
+}
+export type Model = { model: string; temperature?: number; max_tokens?: number; effort?: string }
+export type Counts = {
+  active: number
+  pending: number
+  accepted: number
+  rejected: number
+  failed: number
+}
+export type Run = {
+  name: string
+  state: string
+  phase?: string
+  checks?: Record<string, number>
+  workers: number
+  version: string
+  limit?: number
+  profile?: string
+  error?: string
+  counts: Counts
+  total: number
+  owned: boolean
+  stages: Record<string, number>
+  rows: number
+  jobs: Record<string, number>
+  history: boolean
+  started_at?: number
+  updated_at?: number
+  backend?: string
+  teacher?: string
+  exports: string[]
+  templates?: Record<string, string>
+  config?: Config
+  hash?: string
+}
+export type Dataset = {
+  name: string
+  kind: string
+  runs: Run[]
+  config?: Config
+  error?: string
+  active: string
+  backend_issue?: string
+  versions: string[]
+  unavailable?: string[]
+}
+export type Overview = { datasets: Dataset[]; read_only: boolean; demo: boolean }
+export type Detail = Dataset & { run: Run | null; templates?: Record<string, string> }
+export type Activity = {
+  id: number
+  ts: number
+  job_id: number | null
+  stage: string
+  attempt: number
+  sample_id?: string
+  kind?: string
+}
+export type Events = { items: Activity[]; next?: number }
+export type Job = {
+  id: number
+  sample_id: string
+  kind: string
+  profile?: string
+  question?: string
+  preview?: string
+  stage: string
+  attempt: number
+  updated_at?: number
+  rejection?: string
+}
+export type Attempt = {
+  attempt: number
+  generation_mode?: string
+  rejection?: string
+  candidate?: {
+    text?: string
+    explanation?: string
+    answer?: string
+    evidence?: { image_index: number; fact: string }[]
+  }
+  review?: {
+    visual: boolean
+    logic: boolean
+    coverage: boolean
+    reason: string
+    standalone?: boolean
+    source_mention?: string
+  }
+  condition_review?: {
+    reason: string
+    checks: {
+      condition_id: number
+      visible: boolean
+      covered: boolean
+      position_matches: boolean
+      quote: string
+    }[]
+  }
+}
+export type JobDetail = Job & {
+  images: boolean[]
+  attempts: Attempt[]
+  error?: string
+  training?: { text?: string; messages?: [{ content: { text?: string }[] }, { content: string }] }
+}
+export const enc = encodeURIComponent
+export const datasetUrl = (name: string) => '/api/datasets/' + enc(name)
+export const runUrl = (dataset: string, run: string) => datasetUrl(dataset) + '/runs/' + enc(run)
+export const pageUrl = (name: string, run = '', tab = 'flow') =>
+  '#/dataset/' + enc(name) + '/' + tab + (run ? '/' + enc(run) : '')
+export const busy = (run?: Run | null) =>
+  !!run && ['starting', 'running', 'stopping'].includes(run.state)
+export const done = (r: Run) => r.counts.accepted + r.counts.rejected + r.counts.failed
+export const percent = (a: number, b: number) =>
+  b ? parseFloat(((100 * a) / b).toFixed(1)) + '%' : '—'
+export const num = (n: number) => n.toLocaleString('ko')
+export const date = (s?: number, timeOnly = false) => {
+  if (!s) return '—'
+  const d = new Date(s),
+    pad = (v: number) => String(v).padStart(2, '0')
+  return (
+    (timeOnly ? '' : `${pad(d.getMonth() + 1)}.${pad(d.getDate())} `) +
+    `${pad(d.getHours())}:${pad(d.getMinutes())}` +
+    (timeOnly ? ':' + pad(d.getSeconds()) : '')
+  )
+}
+export const framework = (key?: string) =>
+  ({
+    openai: 'OpenAI 호환',
+    codex: 'Codex CLI',
+    curator: 'NeMo Curator',
+    designer: 'Data Designer',
+  })[key || ''] || '—'
+export const titles: Record<string, string> = {
+  idle: '실행 전',
+  starting: '준비 중',
+  running: '생성 중',
+  stopping: '중지 중',
+  completed: '완료',
+  stopped: '중지됨',
+  error: '오류',
+  started: '생성 시작',
+  resumed: '생성 재개',
+  exporting: '결과 저장',
+  loading: '이미지 로드',
+  active: '처리 중',
+  pending: '대기',
+  accepted: '채택',
+  rejected: '반려',
+  failed: '실패',
+  check: '규칙 검사',
+  solve: '풀이 생성',
+  caption: '캡션 생성',
+  judge_solution: '풀이 검수',
+  judge_caption: '캡션 검수',
+  judge_conditions: '조건 검수',
+  retry_solve: '풀이 재생성',
+  retry_caption: '캡션 재생성',
+  sft: 'SFT',
+  dense: '상세 캡션',
+  short: '짧은 캡션',
+  comparative: '비교 캡션',
+  mixed: 'SFT + 캡션',
+  unknown: '확인 필요',
+  reference_leak: '정답·힌트 출처 노출',
+  answer_mismatch: '정답 불일치',
+  judge_rejected: '모델 검수 반려',
+  not_standalone: '독립성 부족',
+}
+export const kindName = (k: string) => (k === 'caption' ? '캡션' : titles[k] || k)
+export const label = (k: string) => titles[k] || k
+export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(path, {
+    signal,
+    ...(body
+      ? {
+          method: 'POST',
+          headers: { 'X-Curator': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        }
+      : {}),
+  })
+  if (!r.ok)
+    throw new Error((await r.json().catch(() => null))?.error || `서버 응답 오류 (${r.status})`)
+  return r.json()
+}
+
+export function useData<T>(path: string, period = 0, revision = 0) {
+  const [state, set] = useState<{ path: string; data?: T; error?: string; time?: number }>({
+    path: '',
+  })
+  useEffect(() => {
+    if (!path) return
+    const c = new AbortController()
+    let timer: number
+    async function load() {
+      try {
+        const data = await api<T>(path, undefined, c.signal)
+        if (!c.signal.aborted) set({ path, data, time: Date.now() })
+      } catch (e) {
+        if (!c.signal.aborted)
+          set((old) => ({ ...(old.path === path ? old : {}), path, error: (e as Error).message }))
+      } finally {
+        if (period && !c.signal.aborted)
+          timer = window.setTimeout(load, document.hidden ? Math.max(period, 15000) : period)
+      }
+    }
+    load()
+    return () => {
+      c.abort()
+      clearTimeout(timer)
+    }
+  }, [path, period, revision])
+  return state.path === path ? state : { path }
+}
