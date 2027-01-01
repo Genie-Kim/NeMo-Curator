@@ -13,6 +13,7 @@ import {
 } from './api'
 import { type Recipe } from './editor-api'
 import { WorkflowSummary } from './WorkflowSummary'
+import { RolloutSummary } from './Rollouts'
 import { Dialog, Notice, Select } from './ui'
 
 export type Action = { type: 'start' | 'stop' | 'resume'; dataset?: string; run?: Run }
@@ -139,6 +140,7 @@ export function Controls({
                 graph={graph}
                 reference={ds.config.pipeline.conditioning === 'reference'}
               />
+              <RolloutSummary ranges={config?.pipeline.rollouts} />
               {resume ? (
                 <Notice>
                   대기 및 실패 작업만 다시 실행합니다. 원래 실행의 입력과 프롬프트 설정이 일치해야

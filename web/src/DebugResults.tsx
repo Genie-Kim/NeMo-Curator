@@ -3,6 +3,7 @@ import { Clock3, ChevronRight, GitCompare, History, FileInput } from 'lucide-rea
 import { label, num } from './api'
 import { CopyText, Notice, Pill } from './ui'
 import type { DebugResult, Inspect, Output, Step } from './debug-api'
+import { RolloutResults } from './Rollouts'
 
 const elapsed = (ms: number) => (ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + '초')
 const checks = {
@@ -190,6 +191,7 @@ export function DebugResults({
               두 실행에 사용된 직전 후보가 다릅니다. 같은 후보로 비교하려면 입력을 고정하세요.
             </Notice>
           )}
+          {result && <RolloutResults result={result} />}
         </>
       )}
       {tab === 'input' && (
@@ -222,6 +224,12 @@ export function DebugResults({
       )}
       {tab === 'trace' && result && (
         <div className="debug-trace">
+          {!!result.rollout_ranges?.length && (
+            <small>
+              각 구간에서 선택된 후보의 노드 기록입니다. 선택에 실패한 구간은 대표 시도를
+              표시합니다. 호출 횟수는 모든 롤아웃과 채점을 포함합니다.
+            </small>
+          )}
           {result.steps.map((s, i) => (
             <details className="debug-step" key={i}>
               <summary>

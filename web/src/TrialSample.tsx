@@ -4,6 +4,8 @@ import { enc, kindName, type Detail, useData, type Workflow } from './api'
 import { has, path } from './workflow'
 import type { Choice, Draft, TrialInput } from './editor-api'
 import { Empty, Notice, Pill, SearchBox, Select, Wait } from './ui'
+import { RolloutSummary } from './Rollouts'
+import { forBranch, maxCalls } from './rollout'
 
 function Thumbnail({ src, index }: { src: string; index: number }) {
   const [broken, fail] = useState(false)
@@ -91,6 +93,10 @@ export function TrialSample({
     url + '/choices?' + params.toString(),
   )
   const job = data?.items.find((j) => j.id === id) || data?.items[0]
+  const branch = job?.kind === 'sft' ? 'solve' : 'caption'
+  const { candidates, rollouts } = draft.settings.pipeline
+  const ranges = forBranch(graph, branch, rollouts)
+  const calls = maxCalls(path(graph, branch), candidates, ranges)
   const model =
     draft.settings.pipeline.node_models?.[job?.kind === 'sft' ? 'solve' : 'caption'] ||
     draft.settings.teacher
@@ -220,7 +226,7 @@ export function TrialSample({
                   선택한 샘플에서 노드별 입력과 기존 결과를 확인할 수 있습니다.
                 </p>
               ) : existing ? (
-                <p className="muted">이 실행의 마지막 후보를 비교에 재사용합니다.</p>
+                <p className="muted">이 실행에서 채택한 후보를 비교에 재사용합니다.</p>
               ) : !comparable ? (
                 <p className="muted">기준 버전에 이 생성 경로가 없어 초안만 실행합니다.</p>
               ) : (
@@ -242,6 +248,7 @@ export function TrialSample({
       )}
       {dataset.backend_issue && <Notice error>{dataset.backend_issue}</Notice>}
       {error && <Notice error>{error}</Notice>}
+      {!pickOnly && job && <RolloutSummary ranges={ranges} />}
       <div className="between trial-start">
         <small>
           {pickOnly
@@ -249,9 +256,9 @@ export function TrialSample({
             : demo
               ? '데모는 저장된 응답을 재생하므로 문장이 같을 수 있습니다.'
               : model.model +
-                ' · 최대 ' +
-                draft.settings.pipeline.candidates +
-                '회 시도 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
+                ' · 초안 모델 호출 최대 ' +
+                calls +
+                '회 · 다듬기와 검수를 포함한 모델 호출 비용이 발생할 수 있습니다.'}
           <br />
           테스트는 실행 기록과 학습 파일에 저장되지 않습니다.
         </small>

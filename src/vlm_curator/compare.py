@@ -36,6 +36,7 @@ def _review_settings(run: dict) -> dict:
     return {
         "judge": config["judge"],
         "paths": paths,
+        "rollouts": pipeline.get("rollouts", []),
         "node_models": {k: v for k, v in overrides.items() if k.startswith("judge_")},
         "profiles": profiles,
     }

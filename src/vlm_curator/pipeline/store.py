@@ -105,6 +105,12 @@ def initialize(
         settings["pipeline"]["workflow"] = config.pipeline.workflow.model_dump(
             mode="json", exclude_none=True
         )
+    if config.pipeline.rollouts:
+        settings["pipeline"]["rollouts"] = [
+            r.model_dump(mode="json", exclude_none=True) for r in config.pipeline.rollouts
+        ]
+    else:
+        settings["pipeline"].pop("rollouts")
     if not config.pipeline.profiles:
         for key in ("profiles", "profile_mode", "profile_seed"):
             settings["pipeline"].pop(key)
@@ -112,6 +118,8 @@ def initialize(
     version = 2 if config.pipeline.conditioning == "reference" else 1
     if config.pipeline.profiles:
         version = 3  # Language, public SFT instructions and length/term checks.
+    if config.pipeline.rollouts:
+        version = 4  # Select a winner at each configured range's output.
     recipe = {"format": version, "config": settings, "templates": prompts.templates}
     if config.pipeline.profiles:
         recipe["length_bands"] = BANDS

@@ -5,6 +5,7 @@ import { has, workflowError } from './workflow'
 import type { Draft, Evaluation, Trial, TrialInput } from './editor-api'
 import { CopyText, Dialog, Notice, Pill, Wait } from './ui'
 import { TrialSample, TrialImages } from './TrialSample'
+import { RolloutResults } from './Rollouts'
 
 const running = (t?: Trial | null) => t?.state === 'running' || t?.state === 'stopping'
 
@@ -133,6 +134,7 @@ function Candidate({
               </div>
             )
           })}
+          <RolloutResults result={entry} />
         </>
       ) : (
         <p className="muted">

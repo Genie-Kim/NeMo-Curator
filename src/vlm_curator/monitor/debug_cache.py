@@ -11,6 +11,7 @@ from ..conditioning import caption_conditions, solution_reference
 from ..config import PipelineSettings
 from ..models import Job
 from ..pipeline.debug import StepTrace
+from ..pipeline.export import public_decision
 from ..pipeline.manifest import digest
 from ..recipe import Caption, Solution
 from ..workflow import WorkflowNode, resolve_workflow
@@ -62,11 +63,7 @@ def _public_output(output: dict | None, job: Job) -> dict | None:
         return None
     if "text" in output or "explanation" in output:
         return visible_candidate(output, job)
-    if "checks" in output:
-        fields = ("condition_id", "visible", "covered", "position_matches")
-        return {"checks": [{k: c[k] for k in fields} for c in output["checks"]]}
-    flags = ("passed", "visual", "logic", "coverage", "standalone")
-    return {k: output[k] for k in flags if k in output}
+    return public_decision(output)
 
 
 @dataclass(frozen=True)
@@ -131,6 +128,17 @@ class RecipePath:
                         retry=templates.get("retry_" + node.id),
                         guidance=json.loads(templates.get("guidance", "{}")).get(node.id),
                     )
+            for spec in settings.rollouts:
+                if spec.output == node.id:
+                    fields["selection"] = spec.model_dump(mode="json")
+                    if any(r.kind == "answer" for r in spec.rubrics):
+                        fields["selector_tolerance"] = settings.tolerance
+                    if any(r.kind == "judge" for r in spec.rubrics):
+                        fields["selector_model"] = {
+                            k: v
+                            for k, v in config["judge"].items()
+                            if k in {"model", "effort", "temperature", "max_tokens"}
+                        }
             signatures[node.id] = digest(fields)
         return cls(nodes, signatures, models)
 

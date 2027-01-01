@@ -284,6 +284,14 @@ def _matches_answer(predicted: str, expected: str, tolerance: float) -> bool:
     return left.casefold() == right.casefold()
 
 
+def matches_answer(predicted: str, sample: Sample, *, tolerance: float) -> bool:
+    """Use the same gold answer and aliases for quality gates and rollout scoring."""
+    if not sample.gold_answer:
+        return False
+    references = (sample.gold_answer, *sample.answer_aliases)
+    return any(_matches_answer(predicted, ref, tolerance) for ref in references)
+
+
 def check_solution(candidate: Solution, sample: Sample, *, tolerance: float) -> str | None:
     """Return the first deterministic rejection reason for the current candidate."""
     if not candidate.answerable:
@@ -307,8 +315,7 @@ def check_solution(candidate: Solution, sample: Sample, *, tolerance: float) -> 
     if not seen or (sample.requires_both and seen != {1, 2}):
         return "missing_evidence"
 
-    references = (sample.gold_answer, *sample.answer_aliases)
-    if not any(_matches_answer(candidate.answer, ref, tolerance) for ref in references):
+    if not matches_answer(candidate.answer, sample, tolerance=tolerance):
         return "answer_mismatch"
     return None
 

@@ -39,7 +39,7 @@ def has_events(db):
 
 def public_config(config, *, detail=True):
     """Allowlist display fields. Omit endpoint addresses, credentials and local paths."""
-    pipeline = config["pipeline"]
+    pipeline = config["pipeline"].copy()
     # Use the run snapshot, including for checkpoints from before graph editing.
     graph = resolve_workflow(PipelineSettings.model_validate(pipeline))
     workflow = graph.model_dump(mode="json", exclude_none=True)
@@ -47,6 +47,16 @@ def public_config(config, *, detail=True):
         # Avoid polling every dataset's instructions on the dashboard.
         for node in workflow["nodes"]:
             node.pop("prompt", None)
+        if specs := pipeline.get("rollouts"):
+            pipeline["rollouts"] = [
+                {
+                    **spec,
+                    "rubrics": [
+                        {k: v for k, v in rule.items() if k != "prompt"} for rule in spec["rubrics"]
+                    ],
+                }
+                for spec in specs
+            ]
     return {
         "pipeline": {
             **{k: v for k, v in pipeline.items() if k not in {"image_root", "prompt_dir"}},
@@ -272,6 +282,11 @@ def events(path, before, limit, job_id=None, stage=""):
         }
 
 
+def rollout_results(result: dict) -> dict:
+    """Only the compact comparison belongs in the API, never other node caches."""
+    return {"rollout_ranges": result["rollout_ranges"]} if result.get("rollout_ranges") else {}
+
+
 def job_detail(path, job_id):
     live = file_busy(path / ".lock")
     with snapshot(path) as db:
@@ -305,6 +320,7 @@ def job_detail(path, job_id):
             "images": ["://" not in ref for ref in job.sample.images],
             "training": training,
             "attempts": result.get("attempts", []),
+            **rollout_results(result),
             "error": result.get("error"),
         }
 

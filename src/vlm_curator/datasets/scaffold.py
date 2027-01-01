@@ -3,6 +3,7 @@
 import json
 
 from ..config import Config, Endpoint, PipelineSettings
+from ..workflow import resolve_workflow
 
 OPTIMIZER = """generations = 2
 population = 3
@@ -66,6 +67,10 @@ def scope(settings: PipelineSettings, kind: str) -> None:
         settings.captions = []
     elif not settings.captions:
         settings.captions = ["dense", "comparative"]
+    if settings.rollouts and kind != "mixed":
+        # Each range has already been validated as belonging to a single path.
+        active = {node.id for node in resolve_workflow(settings).nodes}
+        settings.rollouts = [r for r in settings.rollouts if r.input in active]
 
 
 def _value(value: object) -> str:
@@ -84,6 +89,8 @@ def pipeline_toml(config: Config) -> str:
     pipeline.update(image_root="data", prompt_dir="prompts/base")
     if not pipeline["node_models"]:
         pipeline.pop("node_models")
+    if not pipeline["rollouts"]:
+        pipeline.pop("rollouts")
     profiles = pipeline.pop("profiles")
 
     def section(header, values):

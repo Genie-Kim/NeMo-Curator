@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Bug, History, Save, FlaskConical, PencilLine } from 'lucide-react'
+import { Bug, History, Save, FlaskConical, PencilLine, Layers3 } from 'lucide-react'
 import { datasetUrl, type Detail, label, useData, type Workflow } from './api'
 import { draftOf, modelRoles, type Draft, type Recipe } from './editor-api'
-import { Dialog, Wait } from './ui'
+import { Dialog, Notice, Wait } from './ui'
 import { NodeEditor } from './NodeEditor'
 import { Flow } from './Flow'
 import { workflowError } from './workflow'
@@ -11,6 +11,8 @@ import { Versions, SaveVersion } from './Versions'
 import { TrialDialog, useTrial } from './Trial'
 import { DebugDialog } from './DebugDialog'
 import { useDebug } from './debug-api'
+import { rolloutIssue } from './rollout'
+import { RolloutEditor } from './RolloutEditor'
 
 type Props = {
   dataset: Detail
@@ -38,6 +40,8 @@ function changes(base: Recipe, draft: Draft) {
     changed.add('check-solve')
   }
   if (before.pipeline.tolerance !== now.pipeline.tolerance) changed.add('check-solve')
+  if (different(before.pipeline.rollouts ?? [], now.pipeline.rollouts ?? []))
+    changed.add('exporting')
   const profile =
     different(before.pipeline.profiles, now.pipeline.profiles) || changed.has('profile')
   const defaults = {
@@ -123,13 +127,15 @@ function Editing({
   const [node, select] = useState(() =>
     draft.settings.pipeline.workflow!.nodes.some((n) => n.id === initial) ? initial : '',
   )
-  const [panel, open] = useState<'save' | 'versions' | 'trial' | 'debug' | ''>('')
+  const [panel, open] = useState<'save' | 'versions' | 'trial' | 'debug' | 'rollout' | ''>('')
   const [message, tell] = useState(
     initial && !node
       ? '활성 버전에 이 노드가 없습니다. 버전 관리에서 실행 당시 버전을 불러올 수 있습니다.'
       : '',
   )
-  const issue = workflowError(draft.settings.pipeline.workflow!)
+  const { workflow, rollouts = [] } = draft.settings.pipeline
+  const invalidRollout = rolloutIssue(workflow!, rollouts)
+  const issue = workflowError(workflow!) || invalidRollout
   const trial = useTrial(url)
   const debug = useDebug(url, draft, panel === 'debug')
   const { changed, dirty } = useMemo(() => changes(base, draft), [base, draft])
@@ -233,11 +239,20 @@ function Editing({
               <History size={16} />
               버전 관리
             </button>
+            <button
+              aria-label="롤아웃 설정"
+              className={rollouts.length ? 'rollout-enabled' : ''}
+              onClick={() => open('rollout')}
+            >
+              <Layers3 size={16} />
+              롤아웃 설정 {!!rollouts.length && <b>{rollouts.length}구간</b>}
+            </button>
             {debugButton}
             {test}
             {save}
           </div>
         </div>
+        {invalidRollout && <Notice error>{invalidRollout}</Notice>}
         {message && (
           <p role="status" className="edit-message">
             {message}
@@ -289,6 +304,18 @@ function Editing({
             }}
           />
         </Dialog>
+      )}
+      {panel === 'rollout' && (
+        <RolloutEditor
+          draft={draft}
+          demo={demo}
+          close={dismiss}
+          apply={(rollouts) => {
+            setDraft(patchPipeline(draft, { rollouts }))
+            tell('')
+            dismiss()
+          }}
+        />
       )}
       {panel === 'debug' && (
         <DebugDialog

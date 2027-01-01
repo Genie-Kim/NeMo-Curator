@@ -5,12 +5,13 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from .model_settings import CodexModel, OpenAIModel, Settings, Temperature, TokenLimit
 from .model_settings import ModelSettings as ModelSettings
 from .profiles import Effort, Profile
-from .workflow import Workflow
+from .workflow import Workflow, resolve_workflow
 
 Conditioning = Literal["blind", "reference"]
 Node = Literal["solve", "caption", "judge_solution", "judge_caption", "judge_conditions"]
@@ -45,6 +46,51 @@ class CodexEndpoint(CodexModel):
     timeout: float = Field(default=180, gt=0)
 
 
+class Rubric(Settings):
+    """A built-in check or a plain-text scoring instruction for the judge."""
+
+    model_config = ConfigDict(strict=True)
+    kind: Literal["judge", "answer", "length"]
+    weight: int = Field(default=1, ge=1, le=100)
+    prompt: str | None = Field(default=None, min_length=1, max_length=4000)
+    min_chars: int | None = Field(default=None, ge=0)
+    max_chars: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def validate_options(self):
+        if (self.kind == "judge") != (self.prompt is not None):
+            raise ValueError("Only a judge rubric takes a prompt, which is required")
+        bounded = self.min_chars is not None or self.max_chars is not None
+        if (self.kind == "length") != bounded:
+            raise ValueError("Only a length rubric takes bounds and requires at least one")
+        if self.max_chars is not None and (self.min_chars or 0) > self.max_chars:
+            raise ValueError("min_chars must not exceed max_chars")
+        return self
+
+
+class RolloutSettings(Settings):
+    """An inclusive range from one node's input to another node's output."""
+
+    model_config = ConfigDict(strict=True)
+    input: str = Field(min_length=1, max_length=32)
+    output: str = Field(min_length=1, max_length=32)
+    count: int = Field(ge=1, le=64)
+    min_score: float = Field(default=0.0, ge=0, le=100)
+    rubrics: list[Rubric] = Field(min_length=1, max_length=8)
+
+    def check_output(self, branch: str, operation: str) -> None:
+        text = operation in {"solve", "caption", "rewrite"}
+        for rubric in self.rubrics:
+            if rubric.kind == "answer" and not (text and branch == "solve"):
+                raise PydanticCustomError(
+                    "rollout_answer", "Answer rubrics require an SFT generator or rewrite output"
+                )
+            if rubric.kind == "length" and not text:
+                raise PydanticCustomError(
+                    "rollout_length", "Length rubrics require a generator or rewrite output"
+                )
+
+
 class PipelineSettings(Settings):
     backend: Literal["openai", "designer", "curator", "codex"] = "openai"
     node_models: dict[Node, OpenAIModel | CodexModel] = Field(default_factory=dict)
@@ -64,6 +110,7 @@ class PipelineSettings(Settings):
     prompt_dir: Path | None = None
     image_root: Path | None = None
     workflow: Workflow | None = None
+    rollouts: list[RolloutSettings] = Field(default_factory=list, max_length=2)
 
     @field_validator("workflow")
     @classmethod
@@ -102,6 +149,34 @@ class PipelineSettings(Settings):
             raise ValueError("Enable SFT or at least one caption type")
         if len(self.captions) != len(set(self.captions)):
             raise ValueError("Duplicate caption types")
+        return self
+
+    @model_validator(mode="after")
+    def check_rollouts(self):
+        if not self.rollouts:
+            return self
+        # Workflow.paths() excludes shared anchors and guarantees that each
+        # contiguous slice has exactly one incoming and one outgoing edge.
+        paths = resolve_workflow(self).paths()
+        ports = {
+            node.id: (branch, i) for branch, path in paths.items() for i, node in enumerate(path)
+        }
+        occupied: set[str] = set()
+        for segment in self.rollouts:
+            start = ports.get(segment.input)
+            end = ports.get(segment.output)
+            if not start or not end or start[0] != end[0] or start[1] > end[1]:
+                raise PydanticCustomError(
+                    "rollout_path", "Rollout endpoints must be ordered nodes on one active path"
+                )
+            nodes = paths[start[0]][start[1] : end[1] + 1]
+            included = {node.id for node in nodes}
+            if occupied & included:
+                raise PydanticCustomError(
+                    "rollout_overlap", "Rollout ranges may not share any node"
+                )
+            occupied.update(included)
+            segment.check_output(start[0], nodes[-1].op)
         return self
 
 

@@ -1,0 +1,276 @@
+dialog.rollout-editor {
+  width: min(680px, 95vw);
+}
+.rollout-editor .rollout-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 16px;
+}
+.rollout-toggle input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.rollout-editor small {
+  font-weight: 450;
+  font-size: 13px;
+  color: var(--muted);
+}
+.rollout-budget,
+.rollout-summary {
+  background: var(--soft);
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.rollout-budget {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+.rollout-budget b,
+.rollout-summary summary {
+  font-weight: 620;
+  color: var(--ink);
+}
+.rollout-summary summary,
+.rollout-row summary {
+  cursor: pointer;
+}
+.rollout-summary small {
+  display: block;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.rollout-summary > div {
+  padding-top: 10px;
+}
+.rollout-summary p {
+  color: var(--muted);
+  max-height: 10em;
+  overflow: auto;
+}
+button.rollout-enabled {
+  background: var(--tint);
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary), var(--line) 70%);
+}
+.rubric {
+  border-radius: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.rubric-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.rubric-fields label {
+  min-width: 0;
+}
+.rubric-fields .bare {
+  margin-bottom: 5px;
+}
+.rubric-fields .bare:not(:disabled):hover {
+  color: var(--red);
+}
+.rubric textarea {
+  resize: vertical;
+  min-height: 74px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ink);
+  font-weight: 400;
+  width: 100%;
+}
+.rubric textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.add-rubric {
+  border-style: dashed;
+  color: var(--primary);
+}
+.rollout-results {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+  min-width: 0;
+}
+.comparison:has(.rollout-results) {
+  align-items: start;
+}
+.comparison:has(.rollout-results) .trial-text {
+  flex: none;
+}
+.rollout-ranking {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: min(450px, 54vh);
+  overflow: auto;
+}
+.rollout-row {
+  background: var(--card);
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.rollout-row.chosen {
+  background: color-mix(in srgb, var(--ok-bg) 56%, var(--card));
+  border-color: color-mix(in srgb, var(--ok), var(--line) 70%);
+}
+.rollout-row > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+.rollout-row[open] summary > svg {
+  transform: rotate(90deg);
+}
+.rollout-row summary > b {
+  min-width: 28px;
+}
+.rollout-row summary strong {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rollout-row > div {
+  padding: 0 12px 10px;
+  font-size: 13px;
+}
+.rollout-row p {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 510px) {
+  .rollout-editor .dialog-body {
+    padding: 14px;
+  }
+  .rollout-editor .pair,
+  .rubric-fields {
+    gap: 8px;
+  }
+  .rubric {
+    padding: 10px;
+  }
+  .rubric-fields select,
+  .rubric-fields input {
+    padding-left: 8px;
+    font-size: 13px;
+  }
+  .editor-shell .edit-bar > .actions:last-child > .primary {
+    grid-column: 1/-1;
+  }
+}
+.rollout-editor .dialog-footer {
+  justify-content: flex-end;
+}
+.rollout-editor .dialog-footer small {
+  margin-right: auto;
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 750px) {
+  .rollout-editor .dialog-footer {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rollout-editor .dialog-footer small {
+    grid-column: 1/-1;
+  }
+  .rollout-editor .dialog-footer button:first-child {
+    margin: 0;
+  }
+}
+.rollout-editor small.red {
+  color: var(--red);
+}
+.rollout-range {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.rollout-range h3,
+.rollout-path {
+  color: var(--range-color);
+}
+.rollout-path {
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 550;
+  border-radius: 8px;
+  background: var(--range-bg);
+}
+.rollout-range,
+.flow [data-range='1'] {
+  --range-color: var(--primary);
+  --range-bg: var(--tint);
+}
+.rollout-range + .rollout-range,
+.flow [data-range='2'] {
+  --range-color: var(--ok);
+  --range-bg: var(--ok-bg);
+}
+.flow .rollout-marker {
+  pointer-events: none;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 620;
+  white-space: normal;
+  border-radius: 6px;
+  padding: 2px 6px;
+  color: var(--range-color);
+  background: var(--range-bg);
+}
+.canvas .rollout-marker {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
+}
+.compact-step .rollout-marker {
+  width: fit-content;
+  margin-top: 4px;
+}
+.flow .react-flow__handle[data-range] {
+  background: var(--range-color);
+  box-shadow:
+    0 0 0 1px var(--range-color),
+    0 0 0 4px var(--range-bg);
+}
+.rollout-results > .between {
+  flex-wrap: wrap;
+}
+@media (max-width: 510px) {
+  .rollout-range .pair {
+    gap: 8px;
+  }
+  .rollout-range .pair select {
+    padding-left: 8px;
+    font-size: 13px;
+  }
+}

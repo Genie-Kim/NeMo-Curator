@@ -17,7 +17,7 @@ from ..models import Job, Sample
 from ..optimizer.registry import Registry, named_path
 from ..pipeline import runner
 from ..pipeline.debug import DebugPlan
-from ..pipeline.export import training_row
+from ..pipeline.export import preview_text
 from ..pipeline.inference import Generator, Reporter
 from ..pipeline.manifest import jobs_for_sample
 from ..pipeline.media import identify
@@ -147,11 +147,7 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
         for node in attempts[-1].get("nodes", []):
             if node["id"].startswith("rewrite-") and node.get("candidate"):
                 models.append(overrides[node["id"]]["model"])
-        row = training_row(job, candidate)
-        text = row["messages"][-1]["content"] if job.kind == "sft" else row["text"]
-        for ref in job.sample.images:
-            if "://" in ref:
-                text = text.replace(ref, "[image]")
+        text = preview_text(job, candidate)
     return {
         "status": result["status"],
         "version": version,
@@ -159,6 +155,7 @@ def _result(job: Job, result: dict, version: str, config: dict) -> dict:
         "model": " → ".join(models),
         "text": text,
         "attempts": [_attempt(a) for a in attempts],
+        **queries.rollout_results(result),
         **({"error": "모델 호출 또는 응답 검증 실패"} if result.get("error") else {}),
     }
 

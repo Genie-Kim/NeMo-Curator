@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from threading import Event
 
@@ -28,6 +28,7 @@ from ..workflow import WorkflowNode, resolve_workflow
 from .debug import DebugPlan
 from .media import load_images
 from .node_requests import NodeInputs
+from .rollout import PathState, Sections
 
 Reporter = Callable[[str, int], None]
 
@@ -58,11 +59,11 @@ class Generator:
     def run(
         self, job: Job, report: Reporter = lambda *_: None, *, debug: DebugPlan | None = None
     ) -> dict:
-        attempts = []
         if debug:
             debug.events.clear()
+            debug.calls = 0
         if self.stop.is_set():
-            return {"status": "pending", "attempts": attempts}
+            return {"status": "pending", "attempts": []}
         path = self._paths.get("solve" if job.kind == "sft" else "caption")
         if not path:
             raise ValueError("The selected task is disabled in this workflow")
@@ -75,60 +76,87 @@ class Generator:
         except (ValueError, OSError):
             return {"status": "failed", "attempts": [], "error": "Image changed or unreadable"}
         inputs = NodeInputs(job, images, self.prompts)
+        # A configured section replaces automatic whole-path retries on this
+        # branch. Outside the sections every node is visited at most once.
+        ranged = (not debug or debug.mode == "all") and any(
+            spec.input == node.id for spec in self.settings.rollouts for node in path
+        )
+        ranges = []
+        attempts = []
+
+        def finish(status, **fields):
+            result = dict(status=status, attempts=attempts, **fields)
+            if ranges:
+                result["rollout_ranges"] = ranges
+            return result
+
         retry = (
             job.kind == "sft"
             or self.settings.conditioning == "reference"
             or job.profile is not None
         )
-        count = self.settings.candidates if retry else 1
+        count = self.settings.candidates if retry and not ranged else 1
         # A slice never falls back to regenerating its upstream inputs on rejection.
         numbers = (debug.attempt,) if debug and debug.mode != "all" else range(1, count + 1)
         feedback = debug.feedback if debug and not self.settings.blind_retry else ""
         for attempt in numbers:
             if self.stop.is_set():
-                return {"status": "pending", "attempts": attempts}
+                return finish("pending")
             record = {"attempt": attempt}
             attempts.append(record)
+            if self.settings.blind_retry:
+                record["generation_mode"] = "blind" if attempt > 1 else "reference"
+            if self.settings.workflow or debug or ranged:
+                record["nodes"] = []
+            if candidate is not None:
+                record["candidate"] = candidate.model_dump()
+            state = PathState(record, candidate)
+            execute = partial(self._execute, inputs, feedback, report, debug)
             try:
-                reason = self._execute(path, inputs, record, feedback, report, candidate, debug)
+                if ranged:
+                    sections = Sections(
+                        self.settings, self.backend, inputs, self.stop, report, debug
+                    )
+                    reason = sections.run(path, state, execute, ranges)
+                else:
+                    reason = execute(path, state)
             except EndpointError as exc:
                 self.stop.set()
-                return {"status": "failed", "attempts": attempts, "error": str(exc), "fatal": True}
+                return finish("failed", error=str(exc), fatal=True)
             except BackendError as exc:
-                return {"status": "failed", "attempts": attempts, "error": str(exc)}
+                return finish("failed", error=str(exc))
             except ValidationError:
-                return {"status": "failed", "attempts": attempts, "error": "Invalid model response"}
-            if reason == "interrupted" or (debug and self.stop.is_set()):
-                return {"status": "pending", "attempts": attempts}
+                return finish("failed", error="Invalid model response")
+            if reason == "interrupted" or ((debug or ranged) and self.stop.is_set()):
+                return finish("pending")
+            if reason is None and debug and debug.partial:
+                return finish("completed")
+            # Check the final text even after a rewrite or an omitted local gate.
+            if not reason and not state.checked:
+                reason = self._check(state.candidate, job, record)
+                if reason:
+                    record["rejected_by"] = "exporting"
             if reason is None:
-                status = "completed" if debug and debug.partial else "accepted"
-                return {"status": status, "attempts": attempts}
+                return finish("accepted")
             record["rejection"] = reason
             feedback = record.get("feedback", "")
-        return {"status": "rejected", "attempts": attempts}
+        return finish("rejected")
 
     def _execute(
         self,
-        path: list[WorkflowNode],
         inputs: NodeInputs,
-        record: dict,
         feedback: str,
         report: Reporter,
-        candidate: Solution | Caption | None,
         debug: DebugPlan | None,
+        path: list[WorkflowNode],
+        state: PathState,
     ) -> str | None:
+        """Execute a contiguous path without resetting state or exporting midway."""
+        record = state.record
         attempt = record["attempt"]
         retry = self.settings.blind_retry and attempt > 1
-        if self.settings.blind_retry:
-            record["generation_mode"] = "blind" if retry else "reference"
-        # Debug runs always retain intermediate results. Preserve the flat record
-        # for ordinary runs of legacy recipes.
-        if self.settings.workflow or debug:
-            record["nodes"] = []
-        if candidate is not None:
-            record["candidate"] = candidate.model_dump()
-        checked = False
         for node in path:
+            candidate = state.candidate
             local = node.op in {"check-solve", "check-caption"}
             if (not local or debug) and self.stop.is_set():
                 return "interrupted"
@@ -141,7 +169,7 @@ class Generator:
                     reason = self._check(candidate, inputs.job, record)
                     if trace:
                         trace.output = {"passed": reason is None}
-                checked = True
+                state.checked = True
             else:
                 stage = node.id
                 if candidate is None:
@@ -166,8 +194,8 @@ class Generator:
                     if trace:
                         trace.output = output
                 if isinstance(result, Solution | Caption):
-                    candidate = result
-                    checked = False
+                    state.candidate = result
+                    state.checked = False
                     # A review of an earlier draft cannot certify the rewritten text.
                     for key in ("review", "condition_review", "chars"):
                         record.pop(key, None)
@@ -190,13 +218,6 @@ class Generator:
                     trace.rejection = reason
                 return reason
 
-        if debug and debug.partial:
-            return None
-        # A graph can remove the early local gate or rewrite after it. Only a
-        # candidate that itself passed the deterministic checks may be exported.
-        if not checked and (reason := self._check(candidate, inputs.job, record)):
-            record["rejected_by"] = "exporting"
-            return reason
         return None
 
     def _check(self, candidate: Solution | Caption, job: Job, record: dict) -> str | None:

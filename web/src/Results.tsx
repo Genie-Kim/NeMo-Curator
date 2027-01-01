@@ -24,6 +24,7 @@ import {
   enc,
 } from './api'
 import { Dialog, Pill, CopyText, Wait, Notice, Empty, SearchBox, Select } from './ui'
+import { RolloutResults } from './Rollouts'
 
 type ViewProps = {
   url: string
@@ -197,6 +198,8 @@ export function Samples({
 const operations = [
   'started',
   'resumed',
+  'rollout',
+  'score_rollout',
   'loading',
   'solve',
   'caption',
@@ -442,7 +445,8 @@ export function SampleDetail({
             <Pill state={j.stage} />
             <b>{kindName(j.kind)}</b>
             <span className="muted">
-              {j.profile} · {j.attempt}회 시도
+              {j.profile && j.profile + ' · '}
+              {j.attempt}회 시도
             </span>
           </div>
           <div className="images">
@@ -482,6 +486,7 @@ export function SampleDetail({
                   {j.attempts.length > 0 && <Review attempt={j.attempts[j.attempts.length - 1]} />}
                 </>
               )}
+              <RolloutResults result={j} />
             </div>
           ) : tab === 1 ? (
             j.attempts.length ? (

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { Rollout, RolloutResult } from './rollout'
 
 export type WorkflowNode = {
   id: string
@@ -15,6 +16,7 @@ export type Workflow = {
 export type Config = {
   pipeline: {
     workflow?: Workflow | null
+    rollouts?: Rollout[]
     node_models?: Record<string, Model>
     backend: string
     conditioning?: string
@@ -135,12 +137,13 @@ export type Attempt = {
     }[]
   }
 }
-export type JobDetail = Job & {
-  images: boolean[]
-  attempts: Attempt[]
-  error?: string
-  training?: { text?: string; messages?: [{ content: { text?: string }[] }, { content: string }] }
-}
+export type JobDetail = Job &
+  RolloutResult & {
+    images: boolean[]
+    attempts: Attempt[]
+    error?: string
+    training?: { text?: string; messages?: [{ content: { text?: string }[] }, { content: string }] }
+  }
 export const enc = encodeURIComponent
 export const datasetUrl = (name: string) => '/api/datasets/' + enc(name)
 export const runUrl = (dataset: string, run: string) => datasetUrl(dataset) + '/runs/' + enc(run)
@@ -194,6 +197,9 @@ export const titles: Record<string, string> = {
   judge_solution: '풀이 검수',
   judge_caption: '캡션 검수',
   judge_conditions: '조건 검수',
+  rollout: '롤아웃 시작',
+  score_rollout: '롤아웃 채점',
+  below_threshold: '최소 점수 미달',
   retry_solve: '풀이 재생성',
   retry_caption: '캡션 재생성',
   sft: 'SFT',

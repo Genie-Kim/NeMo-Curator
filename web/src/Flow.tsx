@@ -45,6 +45,8 @@ import {
   framework,
 } from './api'
 import { Dialog, CopyText, Notice } from './ui'
+import { RolloutSummary } from './Rollouts'
+import { rangeMarkers, type RangeMarker } from './rollout'
 import { GraphContext, NodeTools, useGraphEdit } from './workflow-tools'
 import {
   branches,
@@ -72,13 +74,28 @@ type Step = {
   model?: Model
   prompt?: string
 }
-type Card = Node<{ step: Step; count: number; changed?: boolean }, 'step'>
+type Card = Node<{ step: Step; count: number; changed?: boolean; marker?: RangeMarker }, 'step'>
+function RangeBadge({ marker: m }: { marker?: RangeMarker }) {
+  if (!m) return null
+  return (
+    <small className="rollout-marker" data-range={m.index}>
+      {m.input && '입력 → '}구간 {m.index} ×{m.count}
+      {m.output && ' → 출력'}
+    </small>
+  )
+}
 function StepCard({ data, selected }: NodeProps<Card>) {
-  const { step: s, count } = data
+  const { step: s, count, marker } = data
   return (
     <div className={`node ${s.group} ${selected ? 'chosen' : ''} ${count ? 'active-node' : ''}`}>
       <NodeTools id={s.id} />
-      {s.id !== 'loading' && <Handle type="target" position={Position.Left} />}
+      {s.id !== 'loading' && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          data-range={marker?.input ? marker.index : undefined}
+        />
+      )}
       <div className="node-top">
         <span>
           <s.icon size={17} />
@@ -94,7 +111,14 @@ function StepCard({ data, selected }: NodeProps<Card>) {
         </div>
       </div>
       {count > 0 && <span className="node-count">{count}건 처리 중</span>}
-      {s.id !== 'exporting' && <Handle type="source" position={Position.Right} />}
+      <RangeBadge marker={marker} />
+      {s.id !== 'exporting' && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          data-range={marker?.output ? marker.index : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -213,6 +237,7 @@ function Detour({
 const edgeTypes = { detour: Detour }
 
 function recipe(graph: Workflow, config: Config, run: Run | null, changed?: Set<string>) {
+  const markers = rangeMarkers(graph, config.pipeline.rollouts)
   const steps = graph.nodes.map<Card>((node) => {
     const step = describe(config, node, run)
     const stage = step.stage
@@ -222,7 +247,7 @@ function recipe(graph: Workflow, config: Config, run: Run | null, changed?: Set<
     return {
       id: node.id,
       type: 'step',
-      data: { step, count, changed: changed?.has(node.id) },
+      data: { step, count, changed: changed?.has(node.id), marker: markers.get(node.id) },
       position: { x: node.x, y: node.y },
       ariaLabel: step.title,
     }
@@ -237,7 +262,14 @@ function recipe(graph: Workflow, config: Config, run: Run | null, changed?: Set<
         position.x > from.x && position.x < to.position.x && Math.abs(from.y - position.y) < 120,
     )
     const detour = (back || crossing) && Math.abs(from.y - to.position.y) < 145
-    const color = active ? 'var(--primary)' : 'var(--edge)'
+    const range = markers.get(source)?.index
+    const color = active
+      ? 'var(--primary)'
+      : range && range === markers.get(target)?.index
+        ? range === 1
+          ? 'var(--primary)'
+          : 'var(--ok)'
+        : 'var(--edge)'
     return {
       id: source + ':' + target,
       type: detour ? 'detour' : back ? 'smoothstep' : 'default',
@@ -389,6 +421,8 @@ function Graph({
   defaultWorkflow,
 }: Props & { graph: Workflow }) {
   const [large, setLarge] = useState(false)
+  const [readRollout, showRollout] = useState(false)
+  const ranges = config.pipeline.rollouts ?? []
   const [branch, setBranch] = useState<Branch>('solve')
   const [id, setId] = useState('')
   const [warning, warn] = useState('')
@@ -462,7 +496,14 @@ function Graph({
               {config.pipeline.conditioning === 'reference' ? '조건부 생성' : '블라인드 생성'}
             </span>
             <i />
-            <span>최대 {config.pipeline.candidates}회 시도</span>
+            {!ranges.length ? (
+              <span>최대 {config.pipeline.candidates}회 시도</span>
+            ) : (
+              <button className="small rollout-enabled" onClick={() => showRollout(true)}>
+                롤아웃 {ranges.length}구간
+                {!!run?.stages.score_rollout && ' · ' + run.stages.score_rollout + '건 채점 중'}
+              </button>
+            )}
           </div>
           <div className="actions flow-actions">
             {tools?.toolbar}
@@ -496,7 +537,7 @@ function Graph({
               ))}
             </div>
           )}
-          {vertical.map(({ data: { step: s, count } }, i) => (
+          {vertical.map(({ data: { step: s, count, marker } }, i) => (
             <Fragment key={s.id}>
               {i > 0 && !error && <ArrowDown size={20} />}
               <div className="mobile-workflow-row">
@@ -509,6 +550,7 @@ function Graph({
                     <small>
                       {s.role} · {s.hint}
                     </small>
+                    <RangeBadge marker={marker} />
                   </div>
                   {count > 0 && <em>{count}건 처리 중</em>}
                   {changed?.has(s.id) && <em>수정됨</em>}
@@ -602,6 +644,14 @@ function Graph({
         </div>
       </section>
       {tools?.dialog}
+      {readRollout && !!ranges.length && (
+        <Dialog title="롤아웃 채점 기준" close={() => showRollout(false)}>
+          <RolloutSummary ranges={ranges} expanded />
+          {ranges.some((spec) => spec.rubrics.some((r) => r.kind === 'judge')) && (
+            <small>LLM Judge 모델 · {config.judge.model}</small>
+          )}
+        </Dialog>
+      )}
       {step && (
         <StepDetail
           key={step.id}

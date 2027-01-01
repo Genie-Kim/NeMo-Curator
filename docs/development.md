@@ -15,6 +15,7 @@
 | 프롬프트, 모델 응답 형식과 정답 비교 | [prompts/v1](../src/vlm_curator/prompts/v1), [recipe.py](../src/vlm_curator/recipe.py) |
 | 조건부 입력 분리, 노출 검사와 필수 사실 대조 | [prompts/reference](../src/vlm_curator/prompts/reference), [conditioning.py](../src/vlm_curator/conditioning.py), [검증 테스트](../tests/test_conditioned.py) |
 | 그래프와 노드별 입력 | [연결 규칙](../src/vlm_curator/workflow.py), [모델 설정](../src/vlm_curator/model_settings.py), [요청 생성](../src/vlm_curator/pipeline/node_requests.py) |
+| 구간별 롤아웃 | [입출력 구간 실행](../src/vlm_curator/pipeline/rollout.py), [출력 채점](../src/vlm_curator/pipeline/scoring.py), [설정 편집기](../web/src/RolloutEditor.tsx), [통합 테스트](../tests/test_rollout_runtime.py), [브라우저 테스트](../web/tests/rollout.spec.ts) |
 | 후보 생성·검수 순서 | [inference.py](../src/vlm_curator/pipeline/inference.py), [그래프 검증 테스트](../tests/test_workflow_schema.py), [실행 테스트](../tests/test_workflow_runner.py) |
 | 캔버스와 연결 편집 | [화면](../web/src/Flow.tsx), [연결 조작](../web/src/workflow.ts), [도구](../web/src/workflow-tools.tsx), [브라우저 테스트](../web/tests/workflow.spec.ts) |
 | 출력 언어·분량·기술 용어와 재시도 안내 | [profiles.py](../src/vlm_curator/profiles.py), [공통 프롬프트](../src/vlm_curator/prompts/profile.txt), [통합 테스트](../tests/test_profile_pipeline.py) |

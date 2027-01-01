@@ -42,6 +42,7 @@ class DebugPlan:
     attempt: int = 1
     feedback: str = field(default="", repr=False)
     events: list[StepTrace] = field(default_factory=list, init=False, repr=False)
+    calls: int = field(default=0, init=False)
 
     @property
     def partial(self) -> bool:
@@ -74,6 +75,8 @@ class DebugPlan:
         # Outputs replace record["candidate"]; keep the pre-step value for pinning.
         event = StepTrace(node.id, record["attempt"], record.get("candidate"), prompt, feedback)
         self.events.append(event)
+        if prompt is not None:
+            self.calls += 1
         start = perf_counter()
         with capture_usage() as usage:
             try:

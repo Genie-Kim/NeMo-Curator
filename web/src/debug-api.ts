@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 import type { Choice, Draft, TrialInput } from './editor-api'
 import { path } from './workflow'
+import type { RolloutResult } from './rollout'
 
 export type Mode = 'node' | 'from' | 'to' | 'all'
 type Selection = Pick<TrialInput, 'run' | 'job_id' | 'sample_id' | 'profile'>
@@ -44,14 +45,15 @@ export type Inspect = {
   input: Candidate | null
   before: Step | null
 }
-export type DebugResult = Inspect & {
-  mode: Mode
-  steps: Step[]
-  after: Step | null
-  status: string
-  calls: number
-  elapsed_ms: number
-}
+export type DebugResult = Inspect &
+  RolloutResult & {
+    mode: Mode
+    steps: Step[]
+    after: Step | null
+    status: string
+    calls: number
+    elapsed_ms: number
+  }
 type Status = {
   id: string
   state: 'running' | 'stopping' | 'completed' | 'error' | 'stopped'

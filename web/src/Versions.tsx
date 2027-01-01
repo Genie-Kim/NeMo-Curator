@@ -4,6 +4,7 @@ import { api, date, enc, useData } from './api'
 import { type Draft, type Recipe } from './editor-api'
 import { Dialog, Notice, Wait } from './ui'
 import { WorkflowSummary } from './WorkflowSummary'
+import { RolloutSummary } from './Rollouts'
 
 type Shared = { url: string; close: () => void }
 export function SaveVersion({
@@ -50,6 +51,7 @@ export function SaveVersion({
           graph={draft.settings.pipeline.workflow}
           reference={'judge_conditions' in draft.templates}
         />
+        <RolloutSummary ranges={draft.settings.pipeline.rollouts} />
         <label>
           버전 이름
           <input

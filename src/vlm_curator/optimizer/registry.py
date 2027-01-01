@@ -32,6 +32,10 @@ def editable_settings(config: Config) -> dict:
         result["pipeline"]["workflow"] = config.pipeline.workflow.model_dump(
             mode="json", exclude_none=True
         )
+    if config.pipeline.rollouts:
+        result["pipeline"]["rollouts"] = [
+            r.model_dump(mode="json", exclude_none=True) for r in config.pipeline.rollouts
+        ]
     return result
 
 
@@ -47,9 +51,9 @@ def apply_settings(config: Config, settings: dict) -> Config:
         if key == "pipeline":
             # Omission in an older snapshot means no overrides, even if the current
             # pipeline.toml has acquired some in the meantime.
-            section = {"node_models": {}, "workflow": None, **section}
-            expected[key].setdefault("node_models", {})
-            expected[key].setdefault("workflow", None)
+            optional = {"node_models": {}, "workflow": None, "rollouts": []}
+            section = {**optional, **section}
+            expected[key] = {**optional, **expected[key]}
         if section.keys() != expected[key].keys():
             raise ValueError("Recipe settings incompatible with current backend")
         values[key].update(section)

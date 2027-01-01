@@ -15,7 +15,7 @@ from ..pipeline.debug import DebugPlan, Mode
 from ..pipeline.inference import Generator, Reporter
 from ..pipeline.manifest import digest
 from ..recipe import Prompts
-from . import recipes, trials
+from . import queries, recipes, trials
 from .controller import ConflictError, backend_issue
 from .debug_cache import (
     LOCAL,
@@ -157,7 +157,8 @@ class Session:
             "after": after,
             "steps": steps,
             "elapsed_ms": elapsed,
-            "calls": sum(e.prompt is not None for e in plan.events),
+            "calls": plan.calls,
+            **queries.rollout_results(result),
         }
         if result.get("error") and not steps:
             raise ConflictError("입력 이미지를 다시 확인하세요.")

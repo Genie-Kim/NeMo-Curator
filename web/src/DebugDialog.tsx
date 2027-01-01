@@ -18,6 +18,7 @@ import { Dialog, Notice, Select, Wait } from './ui'
 import { TrialImages, TrialSample } from './TrialSample'
 import type { DebugSession, Mode } from './debug-api'
 import { DebugResults } from './DebugResults'
+import { maxCalls, segment } from './rollout'
 import './debug.css'
 
 const modes = [
@@ -84,7 +85,9 @@ export function DebugDialog({ session: d, url, dataset, draft, demo, close, edit
   const isolated = mode === 'node' || mode === 'from'
   const blocked = isolated && !info?.ready
   const chain = info ? range(mode, info.nodes, info.node) : []
-  const calls = chain.filter((id) => !id.startsWith('check-')).length
+  const { candidates, rollouts = [] } = draft.settings.pipeline
+  const ranges = rollouts.filter((r) => info && segment(info.nodes, r).length)
+  const calls = mode === 'all' ? maxCalls(chain, candidates, ranges) : maxCalls(chain, 1)
   const local = info?.node.startsWith('check-')
   const backendError = calls ? dataset.backend_issue : null
   const changeSample = (
@@ -240,10 +243,18 @@ export function DebugDialog({ session: d, url, dataset, draft, demo, close, edit
             </div>
             <div className="between debug-route">
               <span>{chain.map(label).join(' → ')}</span>
-              <small>
-                모델 호출 최대 {calls * (mode === 'all' ? draft.settings.pipeline.candidates : 1)}회
-              </small>
+              <small>모델 호출 최대 {calls}회</small>
             </div>
+            {!!ranges.length && (
+              <small>
+                {mode === 'all'
+                  ? '구간별 롤아웃 · ' +
+                    ranges
+                      .map((r) => label(r.input) + ' → ' + label(r.output) + ' ×' + r.count)
+                      .join(' · ')
+                  : '부분 실행은 한 번만 진행합니다. 롤아웃과 채점은 전체 경로에서 실행하세요.'}
+              </small>
+            )}
             {pinned ? (
               <small className="debug-fixed">
                 <Pin size={13} />

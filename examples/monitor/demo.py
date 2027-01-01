@@ -50,6 +50,10 @@ def completion(index: dict, payload: bytes, *, delay: float = 0, fail_label: boo
             for block in blocks[:-1]
         )
         prompt = blocks[-1]["text"]
+        if op == "score_rollout":
+            # Fixed fixtures have no comparative ratings. Only exercise the score
+            # transport and deterministic tie-breaking, never model quality.
+            return 200, {"choices": [{"message": {"content": json.dumps({"score": 80})}}]}
         candidate = None
         if op not in {"solve", "caption"}:
             candidate = json.loads(prompt.rsplit("<candidate>", 1)[1].split("</candidate>", 1)[0])

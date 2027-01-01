@@ -14,7 +14,8 @@
 | `pipeline.node_models` | [노드별 모델 설정](editor.md#모델과-출력-설정). 지정하지 않은 단계는 `teacher` 또는 `judge` 설정 사용 |
 | `pipeline.conditioning` | 기본 `blind`. 정답·힌트와 캡션 필수 요소를 사용하려면 [`reference`](conditioned.md) |
 | `pipeline.workers` | 동시 작업 상한. 기본 10, CLI의 `--workers`가 우선 |
-| `pipeline.candidates` | 문제당 최대 풀이 후보 수. 기본 3. `reference` 또는 출력 프로필 사용 시 캡션에도 적용. 처음 통과한 후보에서 중단 |
+| `pipeline.candidates` | 롤아웃이 없는 경로에서 문제당 최대 풀이 후보 수. 기본 3. `reference` 또는 출력 프로필 사용 시 캡션에도 적용. 처음 통과한 후보에서 중단 |
+| `pipeline.rollouts` | 입력과 출력 포트가 지정된 구간을 최대 두 개까지 반복한다. 각 구간의 최고점 결과 하나만 다음 단계에 전달한다. [루브릭과 설정 예제](rollouts.md) |
 | `pipeline.profiles`, `profile_mode`, `profile_seed` | [언어·분량·추론 강도](profiles.md)를 여러 버전으로 생성하거나 작업별 하나씩 배정 |
 | `pipeline.blind_retry` | 기본 `false`. `reference`와 `candidates >= 2`를 설정하고 켜면 두 번째 후보부터 원본으로만 다시 생성한다. [실험과 검수 방법](natural.md) |
 | `pipeline.failure_limit` | 기본 20. 연속으로 처리 오류가 난 작업 수가 이 값에 도달하면 새 작업을 시작하지 않음 |
@@ -68,7 +69,7 @@ uv run vlm-curator run --config configs/private.toml --input data/train.jsonl \
 
 작업 하나는 SFT 한 문제 또는 캡션 한 건이다. `--workers 10`은 **한 실행에서 생성·검수를 합쳐 최대 10개 작업**을 처리한다. 작업별로 한 번에 모델 요청 하나를 보내며, 워커가 비면 다음 작업을 배정한다. 결과는 완료 시각과 무관하게 입력 순서대로 기록한다.
 
-통신 재시도를 제외한 작업별 모델 호출 상한은 다음과 같다. 채택되거나 규칙 검사에서 탈락하면 실제 호출 수가 줄어들 수 있다.
+기본 경로에서 통신 재시도를 제외한 작업별 모델 호출 상한은 다음과 같다. [롤아웃 구간](rollouts.md#실행과-비용)을 둔 경로는 구간 밖 모델 수에 각 구간의 `반복 횟수 × (구간 안 모델 수 + Judge 루브릭 수)`를 더한다.
 
 | 작업 | 최대 호출 수 |
 |---|---:|

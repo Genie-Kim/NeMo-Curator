@@ -105,6 +105,8 @@ def for_target(config: Config, target: Target, profile: str | None) -> Config:
         if not settings.profiles:
             raise ValueError(f"Unknown profile: {profile}")
     settings.candidates = 1
+    # Optimizer comparisons have a separate, explicitly budgeted repeat count.
+    settings.rollouts = []
     settings.blind_retry = False
     for model in (cfg.teacher, cfg.judge):
         if isinstance(model, Endpoint):

@@ -1,4 +1,5 @@
 import type { Attempt, Config, Workflow } from './api'
+import type { RolloutResult } from './rollout'
 
 export type ModelRole = 'teacher' | 'judge'
 export const modelRoles = new Map<string, ModelRole>([
@@ -24,7 +25,7 @@ export type Profile = {
 
 export type PipelineSettings = Pick<
   Config['pipeline'],
-  'node_models' | 'workers' | 'candidates' | 'tolerance' | 'workflow'
+  'node_models' | 'workers' | 'candidates' | 'tolerance' | 'workflow' | 'rollouts'
 > & {
   profiles: Profile[]
   profile_mode: 'all' | 'sample'
@@ -96,7 +97,7 @@ type TrialAttempt = Pick<Attempt, 'attempt' | 'rejection' | 'generation_mode' | 
   }
 }
 
-export type Evaluation = {
+export type Evaluation = RolloutResult & {
   status: string
   attempts: TrialAttempt[]
   text: string

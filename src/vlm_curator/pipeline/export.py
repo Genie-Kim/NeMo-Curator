@@ -10,21 +10,45 @@ from ..models import Job
 from .store import encode
 
 
+def public_decision(output: dict) -> dict:
+    """Expose only verdict fields when a review is an output port."""
+    if "checks" in output:
+        fields = ("condition_id", "visible", "covered", "position_matches")
+        return {"checks": [{k: c[k] for k in fields} for c in output["checks"]]}
+    flags = ("passed", "visual", "logic", "coverage", "standalone")
+    return {k: output[k] for k in flags if k in output}
+
+
+def training_text(job: Job, picked: dict) -> str:
+    """The same public text is scored, shown in comparisons and exported."""
+    if job.kind != "sft":
+        return picked["text"]
+    answer = picked["answer"]
+    if job.sample.answer_only:
+        return answer
+    # Some VLMs already finish the explanation with a standalone final answer.
+    explanation = picked["explanation"].rstrip()
+    if explanation == answer or explanation.endswith("\n" + answer):
+        return explanation
+    return f"{explanation}\n{answer}"
+
+
+def preview_text(job: Job, picked: dict) -> str:
+    text = training_text(job, picked)
+    for ref in job.sample.images:
+        if "://" in ref:
+            text = text.replace(ref, "[image]")
+    return text
+
+
 def training_row(job: Job, picked: dict) -> dict:
     sample = job.sample
     common = dict(sample_id=sample.sample_id, split=sample.split, images=sample.images)
     if job.profile:
         common.update(profile=job.profile.name, language=job.profile.language)
+    answer = training_text(job, picked)
     if job.kind != "sft":
-        return {**common, "kind": job.kind, "text": picked["text"]}
-    answer = picked["answer"]
-    if not sample.answer_only:
-        # Some VLMs already finish the explanation with a standalone final answer.
-        explanation = picked["explanation"].rstrip()
-        if explanation == answer or explanation.endswith("\n" + answer):
-            answer = explanation
-        else:
-            answer = f"{explanation}\n{answer}"
+        return {**common, "kind": job.kind, "text": answer}
     parts = [{"type": "image", "image": ref} for ref in sample.images]
     question = sample.question
     if job.profile and not sample.answer_only:
@@ -45,6 +69,7 @@ def write_json(path: Path, value: object) -> None:
 def export(db: sqlite3.Connection, directory: Path, meta: dict) -> dict:
     counts = Counter()
     rejects = Counter()
+    rollouts = Counter()
     metrics = {kind: Counter() for kind in meta["jobs"]}
     by_profile = {}
     names = ["sft", "pretrain", "audit", "failed"]
@@ -59,6 +84,15 @@ def export(db: sqlite3.Connection, directory: Path, meta: dict) -> dict:
             job = Job.model_validate_json(payload)
             data = json.loads(result) if result else {"status": "pending", "attempts": []}
             counts[status] += 1
+            for section in data.get("rollout_ranges", []):
+                draws = section["rollouts"]
+                rollouts["ranges"] += 1
+                rollouts["total"] += len(draws)
+                rollouts["judge_calls"] += section["rollout_judge_calls"]
+                rollouts["selected"] += int(section["selected_rollout"] is not None)
+                for draw in draws:
+                    rollouts[draw["status"]] += 1
+                    rollouts["attempts"] += draw["attempts"]
             group = metrics[job.kind]
             group[status] += 1
             group["total"] += 1
@@ -103,5 +137,7 @@ def export(db: sqlite3.Connection, directory: Path, meta: dict) -> dict:
     }
     if by_profile:
         summary["by_profile"] = by_profile
+    if rollouts:
+        summary["rollouts"] = rollouts
     write_json(directory / "summary.json", summary)
     return summary

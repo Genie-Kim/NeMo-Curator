@@ -84,7 +84,22 @@ def _settings_issue(exc: ValidationError) -> str:
     # Only use known field names. Pydantic locations can contain arbitrary input keys.
     issue = exc.errors(include_input=False, include_context=False)[0]
     path = issue["loc"]
+    rollout_errors = {
+        "rollout_path": "롤아웃 시작과 끝은 같은 경로에서 실행 순서대로 선택하세요.",
+        "rollout_overlap": "두 롤아웃 구간은 시작과 끝을 포함해 같은 노드를 사용할 수 없습니다.",
+        "rollout_answer": "정답 루브릭은 풀이 생성이나 풀이 다듬기 출력에만 사용할 수 있습니다.",
+        "rollout_length": "길이 루브릭은 생성이나 다듬기 출력에만 사용할 수 있습니다.",
+    }
+    if issue["type"] in rollout_errors:
+        return rollout_errors[issue["type"]]
     messages = {
+        "count": "롤아웃 횟수는 1~64 사이의 정수로 지정하세요.",
+        "min_score": "롤아웃 최소 점수는 0~100점으로 지정하세요.",
+        "rubrics": (
+            "롤아웃 루브릭은 1~8개, 가중치는 1~100 사이의 정수로 지정하세요. "
+            "Judge에는 1~4,000자의 지시문, 길이 검사에는 최소 또는 최대 글자 수가 필요합니다."
+        ),
+        "rollouts": "롤아웃은 최대 두 구간까지 지정할 수 있습니다. 시작과 끝 노드를 확인하세요.",
         "workflow": (
             "노드와 연결을 확인하세요. 입력부터 저장까지 각 경로를 순환 없이 연결하고 "
             "추가 노드마다 지시문과 올바른 모델 설정을 지정하세요."
